@@ -50,3 +50,19 @@ jobs:
         run: |
           npm run typecheck
           npm run build
+
+  docker-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open the Docker demo without an API key
+        run: |
+          make up
+          make seed
+          make seed | grep '"status": "already_exists"'
+          curl --fail --silent --show-error http://127.0.0.1:3000/jobs/demo/overview >/dev/null
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/jobs/demo/overview \
+            | jq -e '.job_id == "demo" and .totals.conversations == 100'
+      - name: Print Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color

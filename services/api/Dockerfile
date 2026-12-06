@@ -9,6 +9,9 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY alembic.ini ./
 COPY alembic ./alembic
+COPY prompts ./prompts
+COPY scripts/seed_demo.py ./scripts/seed_demo.py
+COPY data/demo/demo_100.jsonl ./demo-fixtures/demo_100.jsonl
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .

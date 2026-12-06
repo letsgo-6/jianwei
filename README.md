@@ -47,15 +47,18 @@
 
 ## 三、如何下载到本地（提供 3 种方式）
 
-> 前提要求：本机安装 Python `3.12+`、Node.js `20+`（若使用方式一，只需安装 Docker Desktop 即可）。
+> Docker 方式只需要 Docker Desktop 或带 Compose v2 的 Docker Engine；本机源码方式需要 Python `3.12+`、Node.js `20+`。
 
 ### 方式一：`git clone` + Docker Compose 一键启动（最省心，推荐）
 
 ```bash
 git clone https://github.com/letsgo-6/jianwei.git
 cd jianwei
-make up && make seed && make demo
+docker compose up --build --wait
+docker compose exec -T api python -m scripts.seed_demo --fixture /app/demo-fixtures/demo_100.jsonl
 ```
+
+初始化完成后，打开 [示例报告](http://127.0.0.1:3000/jobs/demo/overview)。无需 API Key；重复运行初始化不会重置已有示例。
 
 ### 方式二：`git clone` + 本机源码运行（无需 Docker）
 
@@ -106,8 +109,8 @@ node packages/design-tokens/build-tokens.mjs
 1. 打开仓库主页 [https://github.com/letsgo-6/jianwei](https://github.com/letsgo-6/jianwei)，点击右上角绿色 **`Code`** 按钮 → 选择 **`Download ZIP`**。
 2. 解压到本地文件夹（例如 `D:\jianwei`）。
 3. 进入解压后的目录：
-   - 若已安装 Docker：打开终端执行 `docker compose up -d --build`，随后执行 `docker compose exec api python -m scripts.seed_demo --reset`。
-   - 若本地运行：参考上文「方式二」安装前后端依赖，并运行 `scripts/seed.ps1` 与 `scripts/dev.ps1`（或执行 `make up && make seed`）。
+   - 若已安装 Docker：打开终端执行 `docker compose up --build --wait`，随后执行 `docker compose exec -T api python -m scripts.seed_demo --fixture /app/demo-fixtures/demo_100.jsonl`。
+   - 若本地运行：参考上文「方式二」安装前后端依赖，并运行 `scripts/seed.ps1` 与 `scripts/dev.ps1`。
 
 启动成功后，浏览器访问：
 - **工作台首页**：`http://127.0.0.1:3000/`
