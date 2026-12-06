@@ -1,0 +1,100 @@
+{"id": "pii_001", "text": "请回拨电话 13800138000 核实订单。", "entities": [{"type": "phone_cn", "value": "13800138000"}]}
+{"id": "pii_002", "text": "请回拨电话 13912345678 核实订单。", "entities": [{"type": "phone_cn", "value": "13912345678"}]}
+{"id": "pii_003", "text": "请回拨电话 +86 18611112222 核实订单。", "entities": [{"type": "phone_cn", "value": "+86 18611112222"}]}
+{"id": "pii_004", "text": "请回拨电话 15098765432 核实订单。", "entities": [{"type": "phone_cn", "value": "15098765432"}]}
+{"id": "pii_005", "text": "请回拨电话 +86-17722334455 核实订单。", "entities": [{"type": "phone_cn", "value": "+86-17722334455"}]}
+{"id": "pii_006", "text": "请回拨电话 18812340001 核实订单。", "entities": [{"type": "phone_cn", "value": "18812340001"}]}
+{"id": "pii_007", "text": "请回拨电话 13655667788 核实订单。", "entities": [{"type": "phone_cn", "value": "13655667788"}]}
+{"id": "pii_008", "text": "请回拨电话 15800991122 核实订单。", "entities": [{"type": "phone_cn", "value": "15800991122"}]}
+{"id": "pii_009", "text": "请回拨电话 13566778899 核实订单。", "entities": [{"type": "phone_cn", "value": "13566778899"}]}
+{"id": "pii_010", "text": "请回拨电话 18900112233 核实订单。", "entities": [{"type": "phone_cn", "value": "18900112233"}]}
+{"id": "pii_011", "text": "请回拨电话 17611223344 核实订单。", "entities": [{"type": "phone_cn", "value": "17611223344"}]}
+{"id": "pii_012", "text": "请回拨电话 19988776655 核实订单。", "entities": [{"type": "phone_cn", "value": "19988776655"}]}
+{"id": "pii_013", "text": "请回拨电话 13122334455 核实订单。", "entities": [{"type": "phone_cn", "value": "13122334455"}]}
+{"id": "pii_014", "text": "请回拨电话 16677889900 核实订单。", "entities": [{"type": "phone_cn", "value": "16677889900"}]}
+{"id": "pii_015", "text": "请回拨电话 13344556677 核实订单。", "entities": [{"type": "phone_cn", "value": "13344556677"}]}
+{"id": "pii_016", "text": "实名认证身份证号是110101198501111002，请查收。", "entities": [{"type": "id_card_cn", "value": "110101198501111002"}]}
+{"id": "pii_017", "text": "实名认证身份证号是310104198602121011，请查收。", "entities": [{"type": "id_card_cn", "value": "310104198602121011"}]}
+{"id": "pii_018", "text": "实名认证身份证号是440305198703131020，请查收。", "entities": [{"type": "id_card_cn", "value": "440305198703131020"}]}
+{"id": "pii_019", "text": "实名认证身份证号是330106198804141033，请查收。", "entities": [{"type": "id_card_cn", "value": "330106198804141033"}]}
+{"id": "pii_020", "text": "实名认证身份证号是510107198905151046，请查收。", "entities": [{"type": "id_card_cn", "value": "510107198905151046"}]}
+{"id": "pii_021", "text": "实名认证身份证号是110101199006161058，请查收。", "entities": [{"type": "id_card_cn", "value": "110101199006161058"}]}
+{"id": "pii_022", "text": "实名认证身份证号是310104199107171067，请查收。", "entities": [{"type": "id_card_cn", "value": "310104199107171067"}]}
+{"id": "pii_023", "text": "实名认证身份证号是440305199208181076，请查收。", "entities": [{"type": "id_card_cn", "value": "440305199208181076"}]}
+{"id": "pii_024", "text": "实名认证身份证号是330106199309111085，请查收。", "entities": [{"type": "id_card_cn", "value": "330106199309111085"}]}
+{"id": "pii_025", "text": "实名认证身份证号是510107199401121091，请查收。", "entities": [{"type": "id_card_cn", "value": "510107199401121091"}]}
+{"id": "pii_026", "text": "实名认证身份证号是110101199502131106，请查收。", "entities": [{"type": "id_card_cn", "value": "110101199502131106"}]}
+{"id": "pii_027", "text": "实名认证身份证号是310104199603141115，请查收。", "entities": [{"type": "id_card_cn", "value": "310104199603141115"}]}
+{"id": "pii_028", "text": "实名认证身份证号是440305199704151124，请查收。", "entities": [{"type": "id_card_cn", "value": "440305199704151124"}]}
+{"id": "pii_029", "text": "实名认证身份证号是330106199805161137，请查收。", "entities": [{"type": "id_card_cn", "value": "330106199805161137"}]}
+{"id": "pii_030", "text": "实名认证身份证号是51010719990617114X，请查收。", "entities": [{"type": "id_card_cn", "value": "51010719990617114X"}]}
+{"id": "pii_031", "text": "退款银行卡号 6222 0210 0000 0005 请尽快处理。", "entities": [{"type": "bank_card", "value": "6222 0210 0000 0005"}]}
+{"id": "pii_032", "text": "退款银行卡号 4380881000001375 请尽快处理。", "entities": [{"type": "bank_card", "value": "4380881000001375"}]}
+{"id": "pii_033", "text": "退款银行卡号 5200121000002742 请尽快处理。", "entities": [{"type": "bank_card", "value": "5200121000002742"}]}
+{"id": "pii_034", "text": "退款银行卡号 6222 0210 0000 4114 请尽快处理。", "entities": [{"type": "bank_card", "value": "6222 0210 0000 4114"}]}
+{"id": "pii_035", "text": "退款银行卡号 4380881000005483 请尽快处理。", "entities": [{"type": "bank_card", "value": "4380881000005483"}]}
+{"id": "pii_036", "text": "退款银行卡号 5200121000006859 请尽快处理。", "entities": [{"type": "bank_card", "value": "5200121000006859"}]}
+{"id": "pii_037", "text": "退款银行卡号 6222 0210 0000 8222 请尽快处理。", "entities": [{"type": "bank_card", "value": "6222 0210 0000 8222"}]}
+{"id": "pii_038", "text": "退款银行卡号 4380881000009592 请尽快处理。", "entities": [{"type": "bank_card", "value": "4380881000009592"}]}
+{"id": "pii_039", "text": "退款银行卡号 5200121000010968 请尽快处理。", "entities": [{"type": "bank_card", "value": "5200121000010968"}]}
+{"id": "pii_040", "text": "退款银行卡号 6222 0210 0001 2331 请尽快处理。", "entities": [{"type": "bank_card", "value": "6222 0210 0001 2331"}]}
+{"id": "pii_041", "text": "退款银行卡号 4380881000013701 请尽快处理。", "entities": [{"type": "bank_card", "value": "4380881000013701"}]}
+{"id": "pii_042", "text": "退款银行卡号 5200121000015074 请尽快处理。", "entities": [{"type": "bank_card", "value": "5200121000015074"}]}
+{"id": "pii_043", "text": "退款银行卡号 6222 0210 0001 6449 请尽快处理。", "entities": [{"type": "bank_card", "value": "6222 0210 0001 6449"}]}
+{"id": "pii_044", "text": "退款银行卡号 4380881000017819 请尽快处理。", "entities": [{"type": "bank_card", "value": "4380881000017819"}]}
+{"id": "pii_045", "text": "退款银行卡号 5200121000019183 请尽快处理。", "entities": [{"type": "bank_card", "value": "5200121000019183"}]}
+{"id": "pii_046", "text": "请将发票发送至 user.test0@company0.com 谢谢。", "entities": [{"type": "email", "value": "user.test0@company0.com"}]}
+{"id": "pii_047", "text": "请将发票发送至 ops+alert1@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert1@sub.mail.cn"}]}
+{"id": "pii_048", "text": "请将发票发送至 user.test2@company2.com 谢谢。", "entities": [{"type": "email", "value": "user.test2@company2.com"}]}
+{"id": "pii_049", "text": "请将发票发送至 ops+alert3@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert3@sub.mail.cn"}]}
+{"id": "pii_050", "text": "请将发票发送至 user.test4@company0.com 谢谢。", "entities": [{"type": "email", "value": "user.test4@company0.com"}]}
+{"id": "pii_051", "text": "请将发票发送至 ops+alert5@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert5@sub.mail.cn"}]}
+{"id": "pii_052", "text": "请将发票发送至 user.test6@company2.com 谢谢。", "entities": [{"type": "email", "value": "user.test6@company2.com"}]}
+{"id": "pii_053", "text": "请将发票发送至 ops+alert7@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert7@sub.mail.cn"}]}
+{"id": "pii_054", "text": "请将发票发送至 user.test8@company0.com 谢谢。", "entities": [{"type": "email", "value": "user.test8@company0.com"}]}
+{"id": "pii_055", "text": "请将发票发送至 ops+alert9@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert9@sub.mail.cn"}]}
+{"id": "pii_056", "text": "请将发票发送至 user.test10@company2.com 谢谢。", "entities": [{"type": "email", "value": "user.test10@company2.com"}]}
+{"id": "pii_057", "text": "请将发票发送至 ops+alert11@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert11@sub.mail.cn"}]}
+{"id": "pii_058", "text": "请将发票发送至 user.test12@company0.com 谢谢。", "entities": [{"type": "email", "value": "user.test12@company0.com"}]}
+{"id": "pii_059", "text": "请将发票发送至 ops+alert13@sub.mail.cn 谢谢。", "entities": [{"type": "email", "value": "ops+alert13@sub.mail.cn"}]}
+{"id": "pii_060", "text": "请将发票发送至 user.test14@company2.com 谢谢。", "entities": [{"type": "email", "value": "user.test14@company2.com"}]}
+{"id": "pii_061", "text": "收货地址改到北京市朝阳区建国路88号，麻烦加急。", "entities": [{"type": "address_cn", "value": "北京市朝阳区建国路88号"}]}
+{"id": "pii_062", "text": "收货地址改到上海市浦东新区张江路100号，麻烦加急。", "entities": [{"type": "address_cn", "value": "上海市浦东新区张江路100号"}]}
+{"id": "pii_063", "text": "收货地址改到广东省深圳市南山区高新南一道9号，麻烦加急。", "entities": [{"type": "address_cn", "value": "广东省深圳市南山区高新南一道9号"}]}
+{"id": "pii_064", "text": "收货地址改到浙江省杭州市滨江区江南大道3850号，麻烦加急。", "entities": [{"type": "address_cn", "value": "浙江省杭州市滨江区江南大道3850号"}]}
+{"id": "pii_065", "text": "收货地址改到江苏省南京市鼓楼区汉口路22号3栋401室，麻烦加急。", "entities": [{"type": "address_cn", "value": "江苏省南京市鼓楼区汉口路22号3栋401室"}]}
+{"id": "pii_066", "text": "收货地址改到四川省成都市武侯区天府大道北段1700号，麻烦加急。", "entities": [{"type": "address_cn", "value": "四川省成都市武侯区天府大道北段1700号"}]}
+{"id": "pii_067", "text": "收货地址改到湖北省武汉市洪山区珞喻路1037号，麻烦加急。", "entities": [{"type": "address_cn", "value": "湖北省武汉市洪山区珞喻路1037号"}]}
+{"id": "pii_068", "text": "收货地址改到陕西省西安市雁塔区长安南路563号，麻烦加急。", "entities": [{"type": "address_cn", "value": "陕西省西安市雁塔区长安南路563号"}]}
+{"id": "pii_069", "text": "收货地址改到福建省厦门市思明区软件园二期望海路12号，麻烦加急。", "entities": [{"type": "address_cn", "value": "福建省厦门市思明区软件园二期望海路12号"}]}
+{"id": "pii_070", "text": "收货地址改到山东省青岛市市南区香港中路68号，麻烦加急。", "entities": [{"type": "address_cn", "value": "山东省青岛市市南区香港中路68号"}]}
+{"id": "pii_071", "text": "订单号 2026110100998877 尚未发货，请帮我看一下。", "entities": []}
+{"id": "pii_072", "text": "快递单号 SF1234567890123456 一直显示揽收中。", "entities": []}
+{"id": "pii_073", "text": "流水号 998877665544332211 无法对账。", "entities": []}
+{"id": "pii_074", "text": "参考编号 10987654321 不是手机号。", "entities": []}
+{"id": "pii_075", "text": "错误身份证占位 110101199001011230 校验位故意写错不应命中。", "entities": []}
+{"id": "pii_076", "text": "无效卡号 6222021000000000001 Luhn 校验不通过。", "entities": []}
+{"id": "pii_077", "text": "明天去北京出差，顺便去上海开会。", "entities": []}
+{"id": "pii_078", "text": "请把 python 版本升级到 3.12 后重试。", "entities": []}
+{"id": "pii_079", "text": "接口返回 HTTP 429，建议增加退避重试。", "entities": []}
+{"id": "pii_080", "text": "这个配置项叫 @app.route 而不是邮件地址。", "entities": []}
+{"id": "pii_081", "text": "订单号 2026110100998877 尚未发货，请帮我看一下。", "entities": []}
+{"id": "pii_082", "text": "快递单号 SF1234567890123456 一直显示揽收中。", "entities": []}
+{"id": "pii_083", "text": "流水号 998877665544332211 无法对账。", "entities": []}
+{"id": "pii_084", "text": "参考编号 10987654321 不是手机号。", "entities": []}
+{"id": "pii_085", "text": "错误身份证占位 110101199001011230 校验位故意写错不应命中。", "entities": []}
+{"id": "pii_086", "text": "无效卡号 6222021000000000001 Luhn 校验不通过。", "entities": []}
+{"id": "pii_087", "text": "明天去北京出差，顺便去上海开会。", "entities": []}
+{"id": "pii_088", "text": "请把 python 版本升级到 3.12 后重试。", "entities": []}
+{"id": "pii_089", "text": "接口返回 HTTP 429，建议增加退避重试。", "entities": []}
+{"id": "pii_090", "text": "这个配置项叫 @app.route 而不是邮件地址。", "entities": []}
+{"id": "pii_091", "text": "订单号 2026110100998877 尚未发货，请帮我看一下。", "entities": []}
+{"id": "pii_092", "text": "快递单号 SF1234567890123456 一直显示揽收中。", "entities": []}
+{"id": "pii_093", "text": "流水号 998877665544332211 无法对账。", "entities": []}
+{"id": "pii_094", "text": "参考编号 10987654321 不是手机号。", "entities": []}
+{"id": "pii_095", "text": "错误身份证占位 110101199001011230 校验位故意写错不应命中。", "entities": []}
+{"id": "pii_096", "text": "无效卡号 6222021000000000001 Luhn 校验不通过。", "entities": []}
+{"id": "pii_097", "text": "明天去北京出差，顺便去上海开会。", "entities": []}
+{"id": "pii_098", "text": "请把 python 版本升级到 3.12 后重试。", "entities": []}
+{"id": "pii_099", "text": "接口返回 HTTP 429，建议增加退避重试。", "entities": []}
+{"id": "pii_100", "text": "这个配置项叫 @app.route 而不是邮件地址。", "entities": []}

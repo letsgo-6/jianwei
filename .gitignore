@@ -1,0 +1,37 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+npm-debug.log*
+tsconfig.tsbuildinfo
+
+# Environment & Local Data
+.env
+.env.local
+data/*.db*
+data/*.sqlite*
+data/uploads/
+data/exports/
+data/embeddings/
+
+# Build & Test outputs
+packages/design-tokens/dist/
+apps/web/test-results/
+apps/web/playwright-report/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

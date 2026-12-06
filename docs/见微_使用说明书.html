@@ -1,0 +1,2639 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>见微（Jianwei）使用说明书 — AI 对话日志质量洞察与回归评测工作台</title>
+  <style>
+    /* =====================================================================
+       见微（Jianwei）Design Tokens（复用自 packages/design-tokens/tokens.css）
+       零外部字体/CDN 依赖，完全离线可用
+       ===================================================================== */
+    :root {
+      --color-paper: #FAF9F6;
+      --color-surface: #FFFFFF;
+      --color-surface-sunken: #F5F3EE;
+      --color-surface-hover: #F3F1EB;
+      --color-surface-selected: #E7EDF3;
+      --color-line: #E4E1DA;
+      --color-line-strong: #8A857A;
+      --color-ink: #16181C;
+      --color-ink-muted: #6B6862;
+      --color-ink-disabled: #A8A49C;
+      --color-ink-inverse: #FAF9F6;
+
+      --color-accent: #1B3A56;
+      --color-accent-hover: #2A5478;
+      --color-accent-pressed: #14293D;
+      --color-accent-wash: #E7EDF3;
+      --color-accent-line: #7D97B0;
+
+      --color-judgment: #8A5300;
+      --color-judgment-wash: #FDF3E3;
+      --color-judgment-line: #E8C89A;
+
+      --color-success: #2E6B4A;
+      --color-success-wash: #EAF1EC;
+      --color-warn: #A85B32;
+      --color-warn-text: #8F4A26;
+      --color-warn-wash: #F8EBE5;
+      --color-danger: #8C1F2F;
+      --color-danger-wash: #F7E7E9;
+      --color-neutral-badge: #EDEAE3;
+
+      --font-display: "Songti SC", "SimSun", "Noto Serif CJK SC", Georgia, serif;
+      --font-ui: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+      --radius-xs: 2px;
+      --radius-sm: 4px;
+      --radius-md: 6px;
+
+      --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+      --shadow-popover: 0 1px 2px rgba(22, 24, 28, 0.06), 0 4px 12px rgba(22, 24, 28, 0.08);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--color-paper);
+      color: var(--color-ink);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background: var(--color-paper);
+      color: var(--color-ink);
+      overflow-x: hidden;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1, "lnum" 1;
+    }
+
+    /* 顶部阅读进度条 */
+    .read-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 0%;
+      height: 3px;
+      background: var(--color-accent);
+      z-index: 100;
+      transition: width 80ms linear;
+    }
+
+    /* 整体双栏布局 */
+    .layout {
+      display: grid;
+      grid-template-columns: 264px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* 左侧目录侧栏 */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--color-line);
+      background: var(--color-paper);
+      padding: 20px 16px 16px;
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--color-line);
+    }
+
+    .brand-title {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--color-ink);
+      text-decoration: none;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-tag {
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: var(--radius-xs);
+      background: var(--color-neutral-badge);
+      color: var(--color-ink-muted);
+      font-weight: 500;
+    }
+
+    .brand-sub {
+      margin: 8px 0 12px;
+      font-size: 12px;
+      color: var(--color-ink-muted);
+    }
+
+    /* 检索框 */
+    .nav-search-wrap {
+      position: relative;
+      margin-bottom: 14px;
+    }
+
+    .nav-search {
+      width: 100%;
+      height: 34px;
+      padding: 0 28px 0 10px;
+      font-size: 13px;
+      font-family: var(--font-ui);
+      color: var(--color-ink);
+      background: var(--color-surface);
+      border: 1px solid var(--color-line-strong);
+      border-radius: var(--radius-sm);
+      outline: none;
+      transition: border-color 150ms var(--ease-standard);
+    }
+
+    .nav-search:focus {
+      border-color: var(--color-accent);
+      box-shadow: 0 0 0 2px var(--color-accent-wash);
+    }
+
+    .nav-search-clear {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: var(--color-ink-muted);
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      display: none;
+      padding: 2px 4px;
+    }
+
+    .nav-group {
+      margin-top: 14px;
+    }
+
+    .nav-group-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--color-ink-muted);
+      padding: 0 8px 6px;
+      text-transform: uppercase;
+    }
+
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .nav-link {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      color: var(--color-ink-muted);
+      text-decoration: none;
+      font-size: 13px;
+      line-height: 1.35;
+      border-left: 3px solid transparent;
+      transition: background-color 150ms var(--ease-standard), color 150ms var(--ease-standard);
+    }
+
+    .nav-link:hover {
+      background: var(--color-surface-hover);
+      color: var(--color-ink);
+    }
+
+    .nav-link.active {
+      background: var(--color-surface-selected);
+      color: var(--color-ink);
+      font-weight: 500;
+      border-left-color: var(--color-accent);
+    }
+
+    .nav-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-ink-muted);
+      min-width: 20px;
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--color-line);
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-ink);
+      background: var(--color-surface);
+      border: 1px solid var(--color-line-strong);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 150ms var(--ease-standard), border-color 150ms var(--ease-standard);
+    }
+
+    .btn-outline:hover {
+      background: var(--color-surface-hover);
+      border-color: var(--color-ink);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 16px;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-ink-inverse);
+      background: var(--color-accent);
+      border: 1px solid var(--color-accent);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 150ms var(--ease-standard);
+    }
+
+    .btn-primary:hover {
+      background: var(--color-accent-hover);
+    }
+
+    /* 窄屏顶部导航栏 */
+    .mobile-bar {
+      display: none;
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: var(--color-paper);
+      border-bottom: 1px solid var(--color-line);
+      padding: 10px 16px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .mobile-drawer {
+      display: none;
+      background: var(--color-surface);
+      border-bottom: 1px solid var(--color-line);
+      padding: 12px 16px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+
+    .mobile-drawer.open {
+      display: block;
+    }
+
+    /* 主内容区 */
+    .main {
+      padding: 36px 40px 80px;
+      min-width: 0;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    /* Hero 封面区 */
+    .hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--color-line);
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-accent);
+      background: var(--color-accent-wash);
+      border: 1px solid var(--color-accent-line);
+      padding: 3px 10px;
+      border-radius: var(--radius-xs);
+    }
+
+    .hero h1 {
+      margin: 14px 0 8px;
+      font-family: var(--font-display);
+      font-size: 34px;
+      line-height: 1.25;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-lead {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 18px;
+      line-height: 1.6;
+      color: var(--color-ink-muted);
+      max-width: 720px;
+    }
+
+    .hero-actions {
+      margin-top: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* KPI 横向带（1px 竖线分隔，参考 04 设计规格） */
+    .kpi-band {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      border-top: 1px solid var(--color-line);
+      border-bottom: 1px solid var(--color-line);
+      background: var(--color-surface);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-line);
+    }
+
+    .kpi-item {
+      padding: 16px 18px;
+      border-right: 1px solid var(--color-line);
+    }
+
+    .kpi-item:last-child {
+      border-right: none;
+    }
+
+    .kpi-val {
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 600;
+      line-height: 1.15;
+      color: var(--color-ink);
+    }
+
+    .kpi-label {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-ink-muted);
+    }
+
+    .kpi-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--color-ink-muted);
+    }
+
+    /* 章节容器 */
+    .doc-section {
+      padding-top: 44px;
+      scroll-margin-top: 20px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--color-line);
+      margin-bottom: 20px;
+    }
+
+    .section-head-left {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .section-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-accent);
+      background: var(--color-accent-wash);
+      padding: 2px 8px;
+      border-radius: var(--radius-xs);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 24px;
+      line-height: 1.3;
+      font-weight: 600;
+    }
+
+    .route-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      background: var(--color-surface-sunken);
+      border: 1px solid var(--color-line);
+      padding: 3px 9px;
+      border-radius: var(--radius-xs);
+    }
+
+    /* 作用卡片 & 提示框 */
+    .purpose-box {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-left: 3px solid var(--color-accent);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin-bottom: 18px;
+    }
+
+    .purpose-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--color-accent);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+
+    .purpose-box p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--color-ink);
+    }
+
+    .purpose-box ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      color: var(--color-ink);
+    }
+
+    .purpose-box li + li {
+      margin-top: 4px;
+    }
+
+    .callout {
+      border-radius: var(--radius-md);
+      padding: 14px 18px;
+      font-size: 13px;
+      margin: 16px 0;
+      border: 1px solid var(--color-line);
+      background: var(--color-surface-sunken);
+    }
+
+    .callout-judgment {
+      background: var(--color-judgment-wash);
+      border-color: var(--color-judgment-line);
+      color: var(--color-judgment);
+    }
+
+    .callout-warn {
+      background: var(--color-warn-wash);
+      border-color: #E5BFA8;
+      color: var(--color-warn-text);
+    }
+
+    .callout-success {
+      background: var(--color-success-wash);
+      border-color: #BDD6C5;
+      color: var(--color-success);
+    }
+
+    .callout strong {
+      font-weight: 600;
+    }
+
+    /* 操作步骤列表 */
+    .steps-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+
+    .steps-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-ink);
+      margin: 0 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .steps-title::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--color-accent);
+    }
+
+    .step-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .step-item {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--color-line);
+    }
+
+    .step-item:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .step-badge {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface-sunken);
+      border: 1px solid var(--color-line-strong);
+      color: var(--color-accent);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 2px;
+    }
+
+    .step-body h4 {
+      margin: 0 0 4px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+
+    .step-body p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--color-ink-muted);
+    }
+
+    .step-body p strong {
+      color: var(--color-ink);
+      font-weight: 600;
+    }
+
+    /* 代码块与复制按钮 */
+    .code-block {
+      position: relative;
+      background: var(--color-surface-sunken);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      margin: 12px 0;
+      overflow: hidden;
+    }
+
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--color-line);
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      background: #EFECE5;
+    }
+
+    .copy-btn {
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-line-strong);
+      background: var(--color-surface);
+      color: var(--color-ink);
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-standard), color 150ms var(--ease-standard);
+    }
+
+    .copy-btn:hover {
+      background: var(--color-accent);
+      color: var(--color-ink-inverse);
+      border-color: var(--color-accent);
+    }
+
+    .copy-btn.copied {
+      background: var(--color-success);
+      color: var(--color-ink-inverse);
+      border-color: var(--color-success);
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--color-ink);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--color-surface-sunken);
+      padding: 1px 5px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-line);
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      border: none;
+    }
+
+    /* 表格 */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      margin: 16px 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+
+    th {
+      background: var(--color-surface-sunken);
+      color: var(--color-ink-muted);
+      font-weight: 600;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--color-line);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--color-line);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:hover td {
+      background: var(--color-surface-hover);
+    }
+
+    /* SVG 流程图容器 */
+    .diagram-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 18px 20px 14px;
+      margin: 20px 0;
+    }
+
+    .diagram-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .diagram-title {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--color-ink);
+      margin: 0;
+    }
+
+    .diagram-cap {
+      font-size: 12px;
+      color: var(--color-ink-muted);
+    }
+
+    .diagram-scroll {
+      overflow-x: auto;
+    }
+
+    .diagram-card svg {
+      display: block;
+      width: 100%;
+      min-width: 680px;
+      height: auto;
+    }
+
+    /* 双列网格 */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin: 16px 0;
+    }
+
+    .mini-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+    }
+
+    .mini-card h4 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+
+    .mini-card p, .mini-card ul {
+      margin: 0;
+      font-size: 13px;
+      color: var(--color-ink-muted);
+    }
+
+    .mini-card ul {
+      padding-left: 16px;
+    }
+
+    /* 徽标 */
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: var(--radius-xs);
+      line-height: 1.4;
+    }
+
+    .badge-neutral { background: var(--color-neutral-badge); color: var(--color-ink); }
+    .badge-accent { background: var(--color-accent-wash); color: var(--color-accent); }
+    .badge-success { background: var(--color-success-wash); color: var(--color-success); }
+    .badge-warn { background: var(--color-warn-wash); color: var(--color-warn-text); }
+    .badge-danger { background: var(--color-danger-wash); color: var(--color-danger); }
+    .badge-judgment {
+      background: var(--color-judgment-wash);
+      color: var(--color-judgment);
+      border: 1px solid var(--color-judgment-line);
+    }
+
+    /* 交互演示区：机会分四维滑块模拟器 */
+    .sim-box {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin: 18px 0;
+    }
+
+    .sim-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--color-line);
+      margin-bottom: 14px;
+    }
+
+    .sim-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .preset-btn {
+      font-family: var(--font-ui);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-line-strong);
+      background: var(--color-surface);
+      color: var(--color-ink);
+      cursor: pointer;
+      transition: all 150ms var(--ease-standard);
+    }
+
+    .preset-btn.active, .preset-btn:hover {
+      background: var(--color-accent);
+      color: var(--color-ink-inverse);
+      border-color: var(--color-accent);
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .slider-row {
+      margin-bottom: 12px;
+    }
+
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+
+    .slider-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--color-accent);
+      cursor: pointer;
+    }
+
+    .sim-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sim-card {
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      background: var(--color-paper);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 150ms var(--ease-standard);
+    }
+
+    .sim-card.top1 {
+      background: var(--color-surface);
+      border-color: var(--color-accent);
+    }
+
+    .sim-rank {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      margin-right: 8px;
+    }
+
+    .sim-score {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--color-accent);
+      white-space: nowrap;
+    }
+
+    /* 键盘快捷键矩阵 */
+    .kbd-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 14px 0;
+    }
+
+    .kbd-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      padding: 2px 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-ink);
+      background: var(--color-surface-sunken);
+      border: 1px solid var(--color-line-strong);
+      border-bottom-width: 2px;
+      border-radius: var(--radius-xs);
+      white-space: nowrap;
+    }
+
+    /* 系统设置 Tab 面板 */
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--color-line);
+      padding-bottom: 10px;
+      margin-bottom: 16px;
+    }
+
+    .tab-btn {
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-line);
+      background: var(--color-surface);
+      color: var(--color-ink-muted);
+      cursor: pointer;
+      transition: all 150ms var(--ease-standard);
+    }
+
+    .tab-btn.active {
+      background: var(--color-accent);
+      color: var(--color-ink-inverse);
+      border-color: var(--color-accent);
+    }
+
+    .tab-panel {
+      display: none;
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+    }
+
+    .tab-panel.active {
+      display: block;
+    }
+
+    .print-tab-title {
+      display: none;
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 8px;
+      color: var(--color-accent);
+    }
+
+    /* 返回顶部按钮 */
+    .back-top {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-line-strong);
+      background: var(--color-surface);
+      color: var(--color-ink);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: var(--shadow-popover);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms var(--ease-standard);
+      z-index: 50;
+    }
+
+    .back-top.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* 响应式断点 */
+    @media (max-width: 1024px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        display: none;
+      }
+      .mobile-bar {
+        display: flex;
+      }
+      .main {
+        padding: 24px 18px 64px;
+      }
+      .kpi-band {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .kpi-item {
+        border-bottom: 1px solid var(--color-line);
+      }
+      .sim-grid, .grid-2, .kbd-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* 打印 / 导出 PDF 样式 */
+    @media print {
+      .read-progress, .sidebar, .mobile-bar, .mobile-drawer, .back-top, .copy-btn, .tabs-bar, .hero-actions, .sim-box {
+        display: none !important;
+      }
+      .layout {
+        display: block;
+      }
+      .main {
+        padding: 0;
+      }
+      .container {
+        max-width: 100%;
+      }
+      .tab-panel {
+        display: block !important;
+        margin-bottom: 14px;
+        break-inside: avoid;
+      }
+      .print-tab-title {
+        display: block;
+      }
+      .diagram-card, .steps-card, .purpose-box {
+        break-inside: avoid;
+      }
+      .diagram-card svg {
+        min-width: 0;
+      }
+      body {
+        background: #FFFFFF;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="read-progress" id="readProgress"></div>
+
+  <!-- 移动端顶部栏 -->
+  <header class="mobile-bar">
+    <div>
+      <span style="font-family: var(--font-display); font-size: 18px; font-weight: 600;">见微 · 使用说明书</span>
+    </div>
+    <button type="button" class="btn-outline" id="mobileMenuBtn">目录导航</button>
+  </header>
+  <nav class="mobile-drawer" id="mobileDrawer" aria-label="移动端目录"></nav>
+
+  <div class="layout">
+    <!-- 左侧固定目录侧栏 -->
+    <aside class="sidebar" aria-label="说明书目录">
+      <div class="brand">
+        <a href="#top" class="brand-title">见微 Jianwei</a>
+        <span class="brand-tag">MVP v1.0</span>
+      </div>
+      <p class="brand-sub">AI 对话日志质量洞察与回归评测工作台 · 操作说明书</p>
+
+      <div class="nav-search-wrap">
+        <input
+          type="text"
+          id="navSearch"
+          class="nav-search"
+          placeholder="搜索模块或关键词…"
+          aria-label="搜索说明书章节"
+        />
+        <button type="button" id="navSearchClear" class="nav-search-clear" title="清空搜索">×</button>
+      </div>
+
+      <div id="sidebarNavContainer">
+        <div class="nav-group">
+          <div class="nav-group-title">起步与全景</div>
+          <ul class="nav-list">
+            <li><a class="nav-link" href="#sec-00"><span class="nav-num">00</span>启动与访问入口</a></li>
+            <li><a class="nav-link" href="#sec-overview-flow"><span class="nav-num">01</span>全景使用闭环图</a></li>
+          </ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">核心分析链路</div>
+          <ul class="nav-list">
+            <li><a class="nav-link" href="#mod-01"><span class="nav-num">M1</span>工作台首页与示例报告</a></li>
+            <li><a class="nav-link" href="#mod-02"><span class="nav-num">M2</span>四步导入、映射与脱敏</a></li>
+            <li><a class="nav-link" href="#mod-03"><span class="nav-num">M3</span>七阶段流水线与断点续跑</a></li>
+            <li><a class="nav-link" href="#mod-04"><span class="nav-num">M4</span>洞察看板概览（四问）</a></li>
+            <li><a class="nav-link" href="#mod-05"><span class="nav-num">M5</span>意图地图与人工叠加层</a></li>
+            <li><a class="nav-link" href="#mod-06"><span class="nav-num">M6</span>簇详情与原文证据追溯</a></li>
+          </ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">决策、评测与资产</div>
+          <ul class="nav-list">
+            <li><a class="nav-link" href="#mod-07"><span class="nav-num">M7</span>机会排序与需求卡片</a></li>
+            <li><a class="nav-link" href="#mod-08"><span class="nav-num">M8</span>回归评测台与键盘流</a></li>
+            <li><a class="nav-link" href="#mod-09"><span class="nav-num">M9</span>数据集资产台账</a></li>
+          </ul>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">配置、校准与排障</div>
+          <ul class="nav-list">
+            <li><a class="nav-link" href="#mod-10"><span class="nav-num">M10</span>系统设置五大分区</a></li>
+            <li><a class="nav-link" href="#mod-11"><span class="nav-num">M11</span>CLI 质量校准与脚本</a></li>
+            <li><a class="nav-link" href="#sec-checklist"><span class="nav-num">12</span>上线切换与注意事项</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button type="button" class="btn-outline" style="flex:1" onclick="window.print()">打印 / 导出 PDF</button>
+      </div>
+    </aside>
+
+    <!-- 右侧正文主区 -->
+    <main class="main" id="top">
+      <div class="container">
+        <!-- 封面 Hero -->
+        <section class="hero">
+          <span class="hero-eyebrow">见微知著 · 对话分析工作台使用指南</span>
+          <h1>见微（Jianwei）使用说明书</h1>
+          <p class="hero-lead">
+            从海量脱敏对话日志中识别真实用户意图、定位模型失灵场景、量化需求改进优先级，并沉淀可直接交由 <code>promptfoo</code> 运行的回归评测集。一万条对话，一个结论。
+          </p>
+          <div class="hero-actions">
+            <a href="#sec-00" class="btn-primary">立即启动应用</a>
+            <a href="#sec-overview-flow" class="btn-outline">查看全景流程图</a>
+            <a href="#mod-08" class="btn-outline">评测键盘流速查</a>
+          </div>
+
+          <div class="kpi-band tabular-nums">
+            <div class="kpi-item">
+              <div class="kpi-val">88.0%</div>
+              <div class="kpi-label">意图领域准确率</div>
+              <div class="kpi-sub">200 条黄金集 v0.3 实测</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-val">1.000</div>
+              <div class="kpi-label">失败判定 Kappa</div>
+              <div class="kpi-sub">6 类失败召回全 100%</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-val">100.0%</div>
+              <div class="kpi-label">证据原文可追溯率</div>
+              <div class="kpi-sub">≤ 2 次点击直达高亮片段</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-val">¥6.47</div>
+              <div class="kpi-label">万条折算估算成本</div>
+              <div class="kpi-sub">远低于 ¥100/万条上限</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-val">58 / 58</div>
+              <div class="kpi-label">自动化门禁通过</div>
+              <div class="kpi-sub">含 3 项端到端浏览器冒烟</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 00 启动与访问入口 -->
+        <section class="doc-section" id="sec-00">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">00</span>
+              <h2>启动服务与核心访问入口</h2>
+            </div>
+            <span class="route-pill">Windows 原生 / Docker Compose</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">使用前须知</div>
+            <p>
+              本机数据库（<code>data/app.db</code>）已预置 100 条精选只读示例报告（<code>job_id="demo"</code>）。前端界面专为桌面深度分析设计，请确保浏览器窗口宽度 <strong>≥ 1024px</strong>（小于 1024px 会显示宽度提示页）。
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="mini-card">
+              <h4>Windows 本地原生启动（推荐）</h4>
+              <p>在项目根目录打开 PowerShell，执行一键脚本同时拉起 FastAPI 后端（:8000）与 Next.js 前端（:3000）：</p>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>PowerShell · 启动开发服务</span>
+                  <button type="button" class="copy-btn" data-copy="powershell -ExecutionPolicy Bypass -File scripts/dev.ps1">复制</button>
+                </div>
+                <pre><code>powershell -ExecutionPolicy Bypass -File scripts/dev.ps1</code></pre>
+              </div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>PowerShell · 重置预置 100 条示例数据</span>
+                  <button type="button" class="copy-btn" data-copy="powershell -ExecutionPolicy Bypass -File scripts/seed.ps1">复制</button>
+                </div>
+                <pre><code>powershell -ExecutionPolicy Bypass -File scripts/seed.ps1</code></pre>
+              </div>
+            </div>
+
+            <div class="mini-card">
+              <h4>全量自检与 Docker 启动</h4>
+              <p>Windows 下运行全量 6 项质量门禁（Tokens / 迁移 / WAL / Ruff / 架构边界 / Pytest / 构建）：</p>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>PowerShell · 全量验收</span>
+                  <button type="button" class="copy-btn" data-copy="powershell -ExecutionPolicy Bypass -File scripts/check.ps1">复制</button>
+                </div>
+                <pre><code>powershell -ExecutionPolicy Bypass -File scripts/check.ps1</code></pre>
+              </div>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>Linux / macOS / WSL2 · Docker Compose</span>
+                  <button type="button" class="copy-btn" data-copy="make up &amp;&amp; make seed &amp;&amp; make demo">复制</button>
+                </div>
+                <pre><code>make up &amp;&amp; make seed &amp;&amp; make demo</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>页面 / 入口名称</th>
+                  <th>访问地址</th>
+                  <th>核心用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>工作台首页</strong></td>
+                  <td><code>http://127.0.0.1:3000/</code></td>
+                  <td>任务进度总览、数据集资产表、固定只读「示例报告」入口</td>
+                </tr>
+                <tr>
+                  <td><strong>示例报告（只读）</strong></td>
+                  <td><code>http://127.0.0.1:3000/jobs/demo/overview</code></td>
+                  <td>开箱阅览 100 条客服对话全链路分析成果，防误改锁保护</td>
+                </tr>
+                <tr>
+                  <td><strong>四步导入向导</strong></td>
+                  <td><code>http://127.0.0.1:3000/import</code></td>
+                  <td>上传自有日志（<code>services/api/data/demo/demo_100.jsonl</code> 可直接用于体验可写流程）</td>
+                </tr>
+                <tr>
+                  <td><strong>数据集 / 全局评测集</strong></td>
+                  <td><code>/datasets</code> · <code>/evals</code></td>
+                  <td>查看已入库脱敏数据资产，跨任务管理与导出回归评测集</td>
+                </tr>
+                <tr>
+                  <td><strong>系统设置</strong></td>
+                  <td><code>http://127.0.0.1:3000/settings</code></td>
+                  <td>配置真实大模型接口、单价表、默认评分权重、脱敏正则与聚类超参</td>
+                </tr>
+                <tr>
+                  <td><strong>后端 Swagger 文档</strong></td>
+                  <td><code>http://127.0.0.1:8000/docs</code></td>
+                  <td>查看与在线调试全部后端 REST API 契约</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 01 全景使用闭环图 -->
+        <section class="doc-section" id="sec-overview-flow">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">01</span>
+              <h2>系统全景使用闭环</h2>
+            </div>
+            <span class="route-pill">End-to-End Workflow</span>
+          </div>
+
+          <div class="diagram-card">
+            <div class="diagram-head">
+              <h3 class="diagram-title">流程图 1 · 从原始对话日志到回归评测集的端到端闭环</h3>
+              <span class="diagram-cap">两条路径：快速看「只读示例」或导入自有日志走全链路</span>
+            </div>
+            <div class="diagram-scroll">
+              <svg viewBox="0 0 920 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="见微全景使用闭环流程图">
+                <defs>
+                  <marker id="arr1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3A56" />
+                  </marker>
+                  <marker id="arr1-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#8A857A" />
+                  </marker>
+                </defs>
+                <!-- 背景分区带 -->
+                <rect x="8" y="8" width="904" height="254" rx="6" fill="#FAF9F6" stroke="#E4E1DA" />
+
+                <!-- 节点 1：工作台首页 -->
+                <rect x="28" y="85" width="128" height="72" rx="4" fill="#FFFFFF" stroke="#1B3A56" stroke-width="1.5" />
+                <text x="92" y="114" text-anchor="middle" font-size="13" font-weight="600" fill="#16181C">1. 工作台首页</text>
+                <text x="92" y="136" text-anchor="middle" font-size="11" fill="#6B6862">路由 /</text>
+
+                <!-- 分叉上路：示例报告 -->
+                <path d="M 156 105 L 195 105 L 195 54 L 235 54" fill="none" stroke="#8A857A" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr1-muted)" />
+                <rect x="238" y="24" width="210" height="58" rx="4" fill="#EDEAE3" stroke="#8A857A" />
+                <text x="343" y="49" text-anchor="middle" font-size="12.5" font-weight="600" fill="#16181C">快速体验：只读示例报告</text>
+                <text x="343" y="68" text-anchor="middle" font-size="11" fill="#6B6862">100 条样例 · /jobs/demo/overview</text>
+
+                <!-- 虚线汇入洞察看板 -->
+                <path d="M 448 54 L 542 54 L 542 82" fill="none" stroke="#8A857A" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr1-muted)" />
+
+                <!-- 分叉下路：导入日志 -->
+                <path d="M 156 132 L 198 132" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr1)" />
+                <rect x="200" y="102" width="136" height="64" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="268" y="128" text-anchor="middle" font-size="12.5" font-weight="600" fill="#16181C">2. 导入与脱敏</text>
+                <text x="268" y="148" text-anchor="middle" font-size="11" fill="#6B6862">4 步向导 · /import</text>
+
+                <path d="M 336 134 L 368 134" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr1)" />
+                <rect x="370" y="102" width="134" height="64" rx="4" fill="#E7EDF3" stroke="#1B3A56" />
+                <text x="437" y="128" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1B3A56">3. 7 阶段流水线</text>
+                <text x="437" y="148" text-anchor="middle" font-size="11" fill="#1B3A56">断点续跑 · /jobs/[id]</text>
+
+                <path d="M 504 134 L 536 134" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr1)" />
+                <rect x="538" y="86" width="150" height="80" rx="4" fill="#FFFFFF" stroke="#1B3A56" stroke-width="1.5" />
+                <text x="613" y="112" text-anchor="middle" font-size="12.5" font-weight="600" fill="#16181C">4. 洞察与下钻</text>
+                <text x="613" y="131" text-anchor="middle" font-size="11" fill="#6B6862">看板 / 意图地图 / 簇</text>
+                <text x="613" y="149" text-anchor="middle" font-size="11" fill="#2E6B4A">2 次点击直达高亮原文</text>
+
+                <path d="M 688 126 L 724 126" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr1)" />
+                <rect x="726" y="42" width="164" height="66" rx="4" fill="#FDF3E3" stroke="#E8C89A" />
+                <text x="808" y="68" text-anchor="middle" font-size="12.5" font-weight="600" fill="#8A5300">5. 机会排序与卡片</text>
+                <text x="808" y="88" text-anchor="middle" font-size="11" fill="#8A5300">零请求重排 · 导出 .md</text>
+
+                <path d="M 688 144 L 708 144 L 708 194 L 724 194" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr1)" />
+                <rect x="726" y="158" width="164" height="72" rx="4" fill="#EAF1EC" stroke="#2E6B4A" />
+                <text x="808" y="185" text-anchor="middle" font-size="12.5" font-weight="600" fill="#2E6B4A">6. 回归评测工作台</text>
+                <text x="808" y="204" text-anchor="middle" font-size="11" fill="#2E6B4A">键盘极速审核</text>
+                <text x="808" y="220" text-anchor="middle" font-size="11" fill="#2E6B4A">导出 promptfoo.yaml</text>
+
+                <!-- 机会采纳驱动评测生成 -->
+                <path d="M 808 108 L 808 155" fill="none" stroke="#8A5300" stroke-width="1.4" marker-end="url(#arr1)" />
+                <text x="852" y="136" text-anchor="middle" font-size="10.5" fill="#8A5300">采纳生成</text>
+
+                <!-- 底部设置与校准说明条 -->
+                <rect x="28" y="198" width="660" height="44" rx="4" fill="#F5F3EE" stroke="#E4E1DA" />
+                <text x="44" y="224" font-size="12" fill="#6B6862">底座支撑：/settings（模型映射 · 价目表 · 默认权重 · 脱敏正则 · 聚类参数） &amp; CLI 质量校准 eval_labels.py</text>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- M1 工作台首页与示例报告 -->
+        <section class="doc-section" id="mod-01">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M1</span>
+              <h2>工作台首页与预置只读「示例报告」</h2>
+            </div>
+            <span class="route-pill">GET / · /jobs/demo/overview</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <ul>
+              <li><strong>全局资产与任务中枢</strong>：一屏查看近期分析任务状态、已入库数据集规模与运行中任务进度。</li>
+              <li><strong>零成本开箱体验</strong>：内置 100 条精选客服对话只读样例（11 个 L1 意图簇、5 张机会卡、18 条主评测用例），不传日志也能体验完整分析结论；全链路自动开启只读锁，防止误修改样例。</li>
+            </ul>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（操作步骤）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>查看任务与资产总览</h4>
+                  <p>打开 <code>http://127.0.0.1:3000/</code>，顶部展示当前数据集总量与活跃任务计数；下方表格分别列出历史分析任务与已入库数据集。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>一键进入只读示例报告</h4>
+                  <p>在首页数据集表最后一行找到固定记录 <strong>「示例报告 · 客服对话样例 · 100 条 · 只读」</strong>，点击右侧 <strong>「查看 →」</strong> 即可进入 <code>/jobs/demo/overview</code> 浏览完整看板、地图、机会卡片与评测集。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>识别只读边界或发起自有任务</h4>
+                  <p>任务页顶栏右侧带有 <span class="badge badge-neutral">示例 · 只读</span> 徽标时，编辑/采纳/审核等写操作会被提示禁用；要体验完整可写功能，请点击右上角 <strong>「导入日志」</strong> 新建任务。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M2 四步日志导入与脱敏向导 -->
+        <section class="doc-section" id="mod-02">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M2</span>
+              <h2>四步日志导入、字段映射与隐私脱敏向导</h2>
+            </div>
+            <span class="route-pill">GET /import</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <ul>
+              <li><strong>多格式统一解析</strong>：兼容 <code>JSON</code> / <code>JSONL</code> / <code>CSV</code>（最大 <code>200MB</code>），自动探测 WildChat、OpenAI Messages、嵌套数组与扁平表头结构，坏行自动隔离并报告原因。</li>
+              <li><strong>隐私不可绕过防线</strong>：所有敏感信息在<strong>入库前</strong>完成不可逆占位符替换，原始未脱敏文本绝不写入数据库，外部大模型永远接触不到真实 PII。</li>
+              <li><strong>透明成本控制</strong>：提交前即基于采样规模与价目表给出预估费用、预计时长与预算上限。</li>
+            </ul>
+          </div>
+
+          <div class="diagram-card">
+            <div class="diagram-head">
+              <h3 class="diagram-title">流程图 2 · 四步日志导入与三层隐私脱敏边界</h3>
+              <span class="diagram-cap">Step 1–3 仅在内存预览，Step 4 提交后仅脱敏文本落库</span>
+            </div>
+            <div class="diagram-scroll">
+              <svg viewBox="0 0 920 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="日志导入与脱敏流程图">
+                <defs>
+                  <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3A56" />
+                  </marker>
+                  <marker id="arr2-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#2E6B4A" />
+                  </marker>
+                </defs>
+                <rect x="8" y="8" width="904" height="204" rx="6" fill="#FAF9F6" stroke="#E4E1DA" />
+
+                <!-- Step 1 -->
+                <rect x="24" y="34" width="166" height="86" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="38" y="57" font-size="11" font-family="monospace" fill="#1B3A56">STEP 01</text>
+                <text x="38" y="77" font-size="13" font-weight="600" fill="#16181C">上传日志文件</text>
+                <text x="38" y="96" font-size="11" fill="#6B6862">JSON / JSONL / CSV</text>
+                <text x="38" y="111" font-size="11" fill="#6B6862">单文件 ≤ 200MB</text>
+
+                <path d="M 190 77 L 222 77" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr2)" />
+
+                <!-- Step 2 -->
+                <rect x="224" y="34" width="176" height="86" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="238" y="57" font-size="11" font-family="monospace" fill="#1B3A56">STEP 02</text>
+                <text x="238" y="77" font-size="13" font-weight="600" fill="#16181C">字段映射与校验</text>
+                <text x="238" y="96" font-size="11" fill="#6B6862">自动探测会话ID/角色/内容</text>
+                <text x="238" y="111" font-size="11" fill="#6B6862">统计坏行原因与有效条数</text>
+
+                <path d="M 400 77 L 432 77" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr2)" />
+
+                <!-- Step 3 -->
+                <rect x="434" y="34" width="212" height="86" rx="4" fill="#E7EDF3" stroke="#1B3A56" stroke-width="1.5" />
+                <text x="448" y="57" font-size="11" font-family="monospace" fill="#1B3A56">STEP 03 · 隐私红线</text>
+                <text x="448" y="77" font-size="13" font-weight="600" fill="#16181C">脱敏预览与正则配置</text>
+                <text x="448" y="96" font-size="11" fill="#1B3A56">内置 5 规则 + 自定义正则测试</text>
+                <text x="448" y="111" font-size="11" fill="#1B3A56">原文 vs [占位符] 左右对比</text>
+
+                <path d="M 646 77 L 678 77" fill="none" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr2)" />
+
+                <!-- Step 4 -->
+                <rect x="680" y="34" width="212" height="86" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="694" y="57" font-size="11" font-family="monospace" fill="#1B3A56">STEP 04</text>
+                <text x="694" y="77" font-size="13" font-weight="600" fill="#16181C">采样、预算与提交</text>
+                <text x="694" y="96" font-size="11" fill="#6B6862">全量/随机采样 + Prompt 版本</text>
+                <text x="694" y="111" font-size="11" fill="#6B6862">实时算费用 · 设预算上限 (¥)</text>
+
+                <!-- 底部不可绕过边界说明 -->
+                <path d="M 786 120 L 786 146" fill="none" stroke="#2E6B4A" stroke-width="1.5" marker-end="url(#arr2-ok)" />
+                <rect x="24" y="148" width="868" height="48" rx="4" fill="#EAF1EC" stroke="#2E6B4A" />
+                <text x="40" y="170" font-size="12.5" font-weight="600" fill="#2E6B4A">三层脱敏铁律：1. 入库只写脱敏文本与 redacted_at → 2. boundary.py 为外发 LLM 唯一出口 → 3. 超长会话按「首 2 + 末 3 轮」送检</text>
+                <text x="40" y="187" font-size="11.5" fill="#2E6B4A">提示：如暂未准备业务日志，可直接上传项目自带的 services/api/data/demo/demo_100.jsonl 跑通全流程</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（四步操作）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>上传文件</h4>
+                  <p>进入左侧导航 <strong>「导入」</strong>（<code>/import</code>），拖拽或点击选择本地 <code>.json</code> / <code>.jsonl</code> / <code>.csv</code> 文件（支持直接测试内置样本 <code>services/api/data/demo/demo_100.jsonl</code>）。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>确认字段映射</h4>
+                  <p>查看自动识别出的格式类型与字段对应关系（会话 ID、角色、内容、时间等）。如有未识别字段，在下拉框手动指定后点击确认；下方会给出坏行统计（如 JSON 语法错误、内容为空、空会话）。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>预览与定制脱敏规则</h4>
+                  <p>对照左右两栏确认 <strong>「原文 vs 脱敏后」</strong> 效果。按需开关内置规则，或输入自定义正则表达式（如 <code>\bEMP\d{6}\b</code>）与占位符（如 <code>[工号]</code>），先点测试查看实时命中样本，再点击添加到本次规则集。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">04</span>
+                <div class="step-body">
+                  <h4>配置采样与预算并启动分析</h4>
+                  <p>选择 <strong>随机采样</strong>（如抽 2,000 条）或 <strong>全量分析</strong>，选择 Prompt 版本（默认推荐 <code>v0.3</code>）并设定 <strong>预算上限（¥）</strong>。核对页内实时联动计算出的预估费用与预计耗时后提交，页面自动跳转至任务监控页。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>内置规则</th>
+                  <th>默认状态</th>
+                  <th>替换占位符</th>
+                  <th>校验机制与适用说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>身份证号</strong></td><td><span class="badge badge-success">默认开启</span></td><td><code>[身份证号]</code></td><td>校验地区码 + 出生日期 + GB11643 校验位，防误伤普通数字串</td></tr>
+                <tr><td><strong>银行卡号</strong></td><td><span class="badge badge-success">默认开启</span></td><td><code>[银行卡号]</code></td><td>16–19 位常见 BIN 首字 + Luhn 算法校验</td></tr>
+                <tr><td><strong>手机号</strong></td><td><span class="badge badge-success">默认开启</span></td><td><code>[手机号]</code></td><td>中国大陆 11 位手机号（支持 <code>+86</code>/<code>86</code> 及空格分隔）</td></tr>
+                <tr><td><strong>邮箱</strong></td><td><span class="badge badge-success">默认开启</span></td><td><code>[邮箱]</code></td><td>标准电子邮件地址格式匹配</td></tr>
+                <tr><td><strong>中文住址</strong></td><td><span class="badge badge-warn">默认关闭</span></td><td><code>[地址]</code></td><td>需含行政区划与道路/门牌词（≥8 字）；可能误伤普通地名，按需开启</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- M3 七阶段流水线与断点续跑 -->
+        <section class="doc-section" id="mod-03">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M3</span>
+              <h2>七阶段流水线监控、断点续跑与预算守卫</h2>
+            </div>
+            <span class="route-pill">GET /jobs/[jobId]</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <ul>
+              <li><strong>进度完全透明</strong>：通过 SSE 实时推送（断连自动 10 秒轮询兜底）展示 7 个阶段推进情况、预计剩余耗时、已完成/隔离条数与事件日志。</li>
+              <li><strong>断点续跑不丢成果</strong>：每条会话状态独立持久化落库。无论手动取消、触发预算上限暂停，还是服务进程崩溃重启，恢复后只跑未完成部分，绝不重复花钱。</li>
+            </ul>
+          </div>
+
+          <div class="diagram-card">
+            <div class="diagram-head">
+              <h3 class="diagram-title">流程图 3 · 七阶段状态机与预算守卫续跑机制</h3>
+              <span class="diagram-cap">每阶段完成后才推进下一阶段；任意中断均从断点恢复</span>
+            </div>
+            <div class="diagram-scroll">
+              <svg viewBox="0 0 920 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="七阶段流水线与断点续跑状态机">
+                <defs>
+                  <marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3A56" />
+                  </marker>
+                  <marker id="arr3-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#A85B32" />
+                  </marker>
+                </defs>
+                <rect x="8" y="8" width="904" height="214" rx="6" fill="#FAF9F6" stroke="#E4E1DA" />
+
+                <!-- 7 阶段主链路 -->
+                <g font-family="sans-serif">
+                  <rect x="24" y="36" width="106" height="62" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                  <text x="77" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">1. redact</text>
+                  <text x="77" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#16181C">脱敏校验</text>
+
+                  <path d="M 130 67 L 150 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="152" y="36" width="108" height="62" rx="4" fill="#E7EDF3" stroke="#1B3A56" stroke-width="1.5" />
+                  <text x="206" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">2. label</text>
+                  <text x="206" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#1B3A56">逐条打标</text>
+
+                  <path d="M 260 67 L 280 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="282" y="36" width="106" height="62" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                  <text x="335" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">3. embed</text>
+                  <text x="335" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#16181C">语义向量化</text>
+
+                  <path d="M 388 67 L 408 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="410" y="36" width="108" height="62" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                  <text x="464" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">4. cluster</text>
+                  <text x="464" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#16181C">HDBSCAN聚类</text>
+
+                  <path d="M 518 67 L 538 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="540" y="36" width="106" height="62" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                  <text x="593" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">5. name</text>
+                  <text x="593" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#16181C">命名与归类</text>
+
+                  <path d="M 646 67 L 666 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="668" y="36" width="106" height="62" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                  <text x="721" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#1B3A56">6. score</text>
+                  <text x="721" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#16181C">机会排序</text>
+
+                  <path d="M 774 67 L 794 67" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr3)" />
+                  <rect x="796" y="36" width="102" height="62" rx="4" fill="#EAF1EC" stroke="#2E6B4A" />
+                  <text x="847" y="58" text-anchor="middle" font-size="11" font-family="monospace" fill="#2E6B4A">7. evalgen</text>
+                  <text x="847" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="#2E6B4A">用例生成</text>
+                </g>
+
+                <!-- 断点续跑回路 -->
+                <path d="M 206 98 L 206 146 L 260 146" fill="none" stroke="#A85B32" stroke-width="1.5" marker-end="url(#arr3-warn)" />
+                <rect x="262" y="122" width="380" height="76" rx="4" fill="#F8EBE5" stroke="#A85B32" />
+                <text x="278" y="146" font-size="12.5" font-weight="600" fill="#8F4A26">中断保护态：paused_budget / canceled / failed</text>
+                <text x="278" y="166" font-size="11.5" fill="#8F4A26">1. 已完成批次全部落盘，SQLite 状态行记录 exact progress</text>
+                <text x="278" y="183" font-size="11.5" fill="#8F4A26">2. 在右栏提高预算上限（¥）并点击「继续执行」，从中断条直接续跑</text>
+
+                <path d="M 642 160 L 688 160 L 688 112 L 228 112 L 228 100" fill="none" stroke="#1B3A56" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr3)" />
+                <text x="452" y="109" text-anchor="middle" font-size="10.5" fill="#1B3A56">点击「继续执行」恢复断点</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（监控与续跑操作）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>观察实时进度与阶段日志</h4>
+                  <p>左主栏显示当前阶段主标题、预计剩余时长与 7 阶段时间线；点击底部 <strong>「事件日志」</strong> 可展开带时间戳的执行明细。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>查看费用条与手动取消</h4>
+                  <p>右侧栏的 <strong>预算消耗条</strong> 对比「已花费 / 预估值 / 预算上限」。运行中可随时点击 <strong>「取消任务」</strong> 安全中止。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>触达预算或异常中断后续跑</h4>
+                  <p>若状态变为 <code>paused_budget</code>（触达预算上限）或 <code>canceled</code>/<code>failed</code>，在右侧栏调整更高的预算上限（系统会自动建议 <code>max(原上限×1.5, 已花+10)</code>），点击 <strong>「继续执行」</strong> 即可无缝续跑。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">04</span>
+                <div class="step-body">
+                  <h4>完成后进入结论页</h4>
+                  <p>任务状态变为 <code>succeeded</code> 后，点击顶部标签栏的 <strong>「洞察看板」</strong>（或右侧快捷按钮）查看结果。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M4 洞察看板概览 -->
+        <section class="doc-section" id="mod-04">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M4</span>
+              <h2>洞察看板概览（四问结构总览）</h2>
+            </div>
+            <span class="route-pill">GET /jobs/[jobId]/overview</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              拒绝“只堆数字的监控仪表盘”，而是围绕产品复盘最核心的四个问题组织全页：<strong>01 在做什么</strong>（用户意图分布）、<strong>02 在哪失败</strong>（6 类故障热力图与情绪信号）、<strong>03 先做什么</strong>（机会排序入口）、<strong>04 怎么防复发</strong>（评测工作台入口）。
+            </p>
+          </div>
+
+          <div class="diagram-card">
+            <div class="diagram-head">
+              <h3 class="diagram-title">流程图 4 · 洞察下钻与「两次点击直达原文」证据追溯路径</h3>
+              <span class="diagram-cap">全站任何图表元素均可 ≤ 2 次点击追溯至脱敏原文高亮片段</span>
+            </div>
+            <div class="diagram-scroll">
+              <svg viewBox="0 0 920 215" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="洞察下钻与两次点击直达原文流程图">
+                <defs>
+                  <marker id="arr4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3A56" />
+                  </marker>
+                </defs>
+                <rect x="8" y="8" width="904" height="199" rx="6" fill="#FAF9F6" stroke="#E4E1DA" />
+
+                <!-- 起点：Overview -->
+                <rect x="26" y="34" width="236" height="146" rx="4" fill="#FFFFFF" stroke="#1B3A56" stroke-width="1.5" />
+                <text x="42" y="58" font-size="13" font-weight="600" fill="#16181C">洞察看板 /overview</text>
+                <text x="42" y="80" font-size="11.5" fill="#6B6862">• 意图 Treemap 面积与色阶</text>
+                <text x="42" y="100" font-size="11.5" fill="#6B6862">• 失败热力图 (大类 × 6 类故障)</text>
+                <text x="42" y="120" font-size="11.5" fill="#6B6862">• 不满信号条 (如重复提问)</text>
+                <text x="42" y="140" font-size="11.5" fill="#6B6862">• 右侧大类索引清单 (Tab/Enter)</text>
+                <text x="42" y="164" font-size="11" fill="#1B3A56">顶部支持一键切换「全部表格视图」</text>
+
+                <!-- 点击 1 -->
+                <path d="M 262 84 L 332 84" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr4)" />
+                <text x="297" y="75" text-anchor="middle" font-size="11" font-weight="600" fill="#1B3A56">点击 1</text>
+
+                <path d="M 262 142 L 332 142" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr4)" />
+                <text x="297" y="133" text-anchor="middle" font-size="11" font-weight="600" fill="#1B3A56">点击信号</text>
+
+                <!-- 中间层：簇详情 / 地图 -->
+                <rect x="334" y="34" width="238" height="78" rx="4" fill="#E7EDF3" stroke="#1B3A56" />
+                <text x="350" y="57" font-size="13" font-weight="600" fill="#1B3A56">簇详情 /clusters/[clusterId]</text>
+                <text x="350" y="77" font-size="11.5" fill="#16181C">按结果/失败类型/信号/关键词过滤</text>
+                <text x="350" y="96" font-size="11.5" fill="#16181C">URL 查询同步 · 支持单簇生成评测用例</text>
+
+                <rect x="334" y="124" width="238" height="58" rx="4" fill="#FFFFFF" stroke="#8A857A" />
+                <text x="350" y="146" font-size="12.5" font-weight="600" fill="#16181C">意图地图 /map?signal=...</text>
+                <text x="350" y="166" font-size="11.5" fill="#6B6862">可重命名 / 多选合并 / 排除长尾簇</text>
+
+                <path d="M 453 124 L 453 114" stroke="#1B3A56" stroke-width="1.3" marker-end="url(#arr4)" />
+
+                <!-- 点击 2 -->
+                <path d="M 572 73 L 642 73" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr4)" />
+                <text x="607" y="64" text-anchor="middle" font-size="11" font-weight="600" fill="#1B3A56">点击 2</text>
+
+                <!-- 终点：原文页 -->
+                <rect x="644" y="34" width="248" height="146" rx="4" fill="#FFFFFF" stroke="#2E6B4A" stroke-width="1.5" />
+                <text x="660" y="58" font-size="13" font-weight="600" fill="#2E6B4A">会话原文 /conversations/[id]</text>
+                <text x="660" y="80" font-size="11.5" fill="#16181C">• 无气泡左对齐文档流，清晰可读</text>
+                <text x="660" y="100" font-size="11.5" fill="#16181C">• 字符偏移证据自动高亮标出</text>
+                <text x="660" y="120" font-size="11.5" fill="#16181C">• PII 已替换为 [手机号]/[邮箱]</text>
+                <text x="660" y="140" font-size="11.5" fill="#16181C">• 右栏附打标详情 · 支持一键复制</text>
+                <text x="660" y="164" font-size="11" fill="#2E6B4A">按 ↑ / ↓ 键快速浏览同簇前后会话</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（看板阅读与交互）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>先看四项核心 KPI 与四问导航</h4>
+                  <p>点击顶部 <code>01 在做什么</code> / <code>02 在哪失败</code> / <code>03 先做什么</code> / <code>04 怎么防复发</code> 快速定位区块。KPI 横带给出 <strong>会话总数、成功率（仅末轮直接解决）、失败率（部分成功按 0.5 计入）、不满信号率</strong>。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>通过 Treemap 与右侧清单联动下钻</h4>
+                  <p>Treemap 块大小表示会话量，暖石→深绛色阶表示失败率。鼠标悬停或键盘 <code>Tab</code> 移入右侧大类清单，Treemap 会同步高亮对应大类；点击任意色块或清单行即可下钻。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>交叉分析失败热力图与情绪信号</h4>
+                  <p>热力图定位每个业务大类高发的失败类型（<code>F-HAL</code> 幻觉、<code>F-REF</code> 过度拒答、<code>F-INT</code> 意图误判、<code>F-TOOL</code> 工具失败、<code>F-KNO</code> 知识缺失、<code>F-OFF</code> 答非所问）；点击右侧不满信号条可按该信号过滤意图地图。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">04</span>
+                <div class="step-body">
+                  <h4>切换「表格视图」与核查脱敏统计</h4>
+                  <p>点击右上角 <strong>「全部表格视图」</strong>（或单个图表右上角的切换按钮）可将图表转为精确数字表格；页面最底部展示本次总记录与各规则累计脱敏替换次数。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M5 意图地图与人工叠加层 -->
+        <section class="doc-section" id="mod-05">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M5</span>
+              <h2>意图地图与人工叠加干预（Overlay）</h2>
+            </div>
+            <span class="route-pill">GET /jobs/[jobId]/map</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              当自动聚类把相似问题拆得过细、命名不够贴近业务黑话，或者混入了测试噪声簇时，你可以在此做<strong>非破坏性人工校准</strong>（只写叠加表 <code>cluster_overrides</code>，机器原始表永不篡改），看板和机会统计会实时按修正后的结构重算。
+            </p>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（操作步骤）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>按大类或信号筛选簇卡片</h4>
+                  <p>顶部大字展示确定性导语总结，下方横向 Chip 栏可点击切换 <strong>「全部大类」</strong> 或特定大类；若从信号条跳转过来，可点击信号标签旁的 <strong>「清除」</strong> 恢复全量视图。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>重命名业务簇</h4>
+                  <p>在任意簇卡片上点击重命名，输入符合团队业务口径的名称并保存，全站看板、列表与面包屑同步刷新。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>多选合并相似簇或排除噪声簇</h4>
+                  <p>勾选 2 个及以上簇卡片（<strong>首个勾选的簇将作为合并目标</strong>），点击右上角 <strong>「合并选中」</strong> 即可合并并重算占比与失败率；对无关簇可点击排除将其移出主视图。页面底部还可展开/收起长尾「其他」小簇。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M6 簇详情与原文证据追溯 -->
+        <section class="doc-section" id="mod-06">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M6</span>
+              <h2>簇详情检索与会话原文证据追溯</h2>
+            </div>
+            <span class="route-pill">/clusters/[clusterId] · /conversations/[id]</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              深入审阅某一特定意图簇下的全部会话明细，精准过滤出失败样本并定向沉淀回归用例；进入具体会话后，可直接阅读无气泡文档流原文与模型判定时锁定的高亮证据片段。
+            </p>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（操作步骤）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>多维筛选并分享链接</h4>
+                  <p>在 <code>/clusters/[clusterId]</code> 顶部使用筛选器按 <strong>结果</strong>（成功/部分成功/失败）、<strong>失败类型</strong>、<strong>不满信号</strong> 和 <strong>关键词</strong> 过滤会话；所有条件自动同步至浏览器 URL Query，刷新不丢失，复制链接即可分享给同事。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>在右侧边栏调整结构或定向生成评测用例</h4>
+                  <p>非只读任务下，右侧边栏支持将该簇 <strong>合并到同级簇</strong>、<strong>从地图排除</strong>，或点击 <strong>「生成评测用例」</strong> 从该簇失败对话中提取可复测用例。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>进入原文页核查高亮证据</h4>
+                  <p>点击任意会话行进入 <code>/conversations/[id]</code>：左栏以 <code>第 N 轮 · 用户/助手</code> 文档流展示完整脱敏内容（用户消息带左侧细竖线，助手消息缩进对齐），证据原文字符区间高亮标出；右栏展示完整结构化打标标签。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">04</span>
+                <div class="step-body">
+                  <h4>高效连续翻阅与复制</h4>
+                  <p>顶栏点击 <strong>「复制原文」</strong> 可一键复制全文；点击 <strong>「上一条 / 下一条」</strong> 或直接按键盘 <kbd>↑</kbd> / <kbd>↓</kbd> 连续翻阅同簇内的其他会话，点击左上角簇名随时带筛选状态返回。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M7 机会排序与需求卡片 -->
+        <section class="doc-section" id="mod-07">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M7</span>
+              <h2>机会排序、零请求重排与需求卡片</h2>
+            </div>
+            <span class="route-pill">GET /jobs/[jobId]/opportunities</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <ul>
+              <li><strong>科学排期依据</strong>：用四维指数公式综合「高频占比 × 失败集中度 × 业务大类价值 × 不满信号强度」输出 Top 改进机会卡片，含问题归因、可执行建议与原文证据链接。</li>
+              <li><strong>人机边界清晰</strong>：所有 AI 建议强制带有 <span class="badge badge-judgment">建议 · 需人工判断</span> 徽标；通过统计「采纳 / 忽略」情况追踪团队采纳率。</li>
+            </ul>
+          </div>
+
+          <!-- 交互式模拟器 -->
+          <div class="sim-box" aria-label="机会排序滑块零请求重排本地体验区">
+            <div class="sim-head">
+              <div>
+                <strong style="font-size: 14px;">交互体验：四维指数零请求实时重排演示</strong>
+                <div style="font-size: 12px; color: var(--color-ink-muted); margin-top: 2px;">
+                  公式：<code>Score = share^w1 × failure_rate^w2 × value_weight^w3 × dsat_coeff^w4</code>（拖动滑块纯前端本地即时计算，0 网络请求）
+                </div>
+              </div>
+              <div class="sim-presets">
+                <button type="button" class="preset-btn active" data-preset="1,1,1,1">均衡 (1.0)</button>
+                <button type="button" class="preset-btn" data-preset="0.8,1.5,1,1">重失败</button>
+                <button type="button" class="preset-btn" data-preset="0.8,1,1,1.6">重不满</button>
+                <button type="button" class="preset-btn" data-preset="0.8,1,1.6,1">重价值</button>
+              </div>
+            </div>
+
+            <div class="sim-grid">
+              <div>
+                <div class="slider-row">
+                  <div class="slider-label"><span>w1 · 频次占比指数</span><span id="valW1" class="tabular-nums">1.0</span></div>
+                  <input type="range" id="rngW1" min="0" max="2" step="0.1" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-label"><span>w2 · 失败率指数</span><span id="valW2" class="tabular-nums">1.0</span></div>
+                  <input type="range" id="rngW2" min="0" max="2" step="0.1" value="1.0" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-label"><span>w3 · 业务价值指数</span><span id="valW3" class="tabular-nums">1.0</span></div>
+                  <input type="range" id="rngW3" min="0" max="2" step="0.1" value="1.0" />
+                </div>
+                <div class="slider-row" style="margin-bottom: 0;">
+                  <div class="slider-label"><span>w4 · 不满信号指数</span><span id="valW4" class="tabular-nums">1.0</span></div>
+                  <input type="range" id="rngW4" min="0" max="2" step="0.1" value="1.0" />
+                </div>
+              </div>
+
+              <div class="sim-cards" id="simCards"></div>
+            </div>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（操作步骤）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>按团队偏好实时重排</h4>
+                  <p>在左栏点选预设方案（均衡 / 重失败 / 重不满 / 重价值）或自由拖动 <code>w1–w4</code> 滑块（<code>0.0–2.0</code>），右侧卡片毫秒级重排，权重自动同步到 URL（<code>?w1=...&amp;w2=...</code>）。调好后可点击 <strong>「保存为团队口径」</strong> 存为全局默认。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>执行「采纳」或「忽略」决策</h4>
+                  <p>对认可的需求卡片点击 <strong>「采纳」</strong>（计入采纳率北极星指标，并可联动生成回归评测用例）；点击 <strong>「忽略」</strong> 时必须选择或填写忽略原因。已决策卡片仍可点击 <strong>「恢复待定」</strong>。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>导出飞书 / Notion 排期文档</h4>
+                  <p>点击单张卡片或页面顶部的导出按钮，一键下载结构化 <code>.md</code> 需求文档（含问题描述、带标注的改进建议与脱敏证据摘录）。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M8 回归评测集工作台与全局评测集 -->
+        <section class="doc-section" id="mod-08">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M8</span>
+              <h2>回归评测集工作台与全局评测集资产</h2>
+            </div>
+            <span class="route-pill">/jobs/[jobId]/evals · /evals</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <ul>
+              <li><strong>防污染用例提取</strong>：仅保留证据轮之前最多 3 轮的<strong>纯用户提问</strong>作为上下文，彻底隔离原失败助手回复，防止复测时污染被测模型；同簇高度相似的问法自动余弦去重折叠。</li>
+              <li><strong>极速人工审核</strong>：配合全键盘操作流，把审完单条用例的时间压到 1–3 秒内，并可直接导出标准 <code>JSONL</code> 与 <code>promptfoo.yaml</code> 接入自动化回归 CI。</li>
+            </ul>
+          </div>
+
+          <div class="diagram-card">
+            <div class="diagram-head">
+              <h3 class="diagram-title">流程图 5 · 从失败样本到 promptfoo 回归评测的防复发闭环</h3>
+              <span class="diagram-cap">默认动作即为「确认并下一条」，发现瑕疵时再按 E 编辑或 X 驳回</span>
+            </div>
+            <div class="diagram-scroll">
+              <svg viewBox="0 0 920 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="回归评测集生成与导出流程图">
+                <defs>
+                  <marker id="arr5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B3A56" />
+                  </marker>
+                </defs>
+                <rect x="8" y="8" width="904" height="184" rx="6" fill="#FAF9F6" stroke="#E4E1DA" />
+
+                <rect x="24" y="42" width="174" height="106" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="40" y="68" font-size="12.5" font-weight="600" fill="#16181C">1. 用例抽取与去重</text>
+                <text x="40" y="90" font-size="11" fill="#6B6862">• 取证据前 ≤3 轮用户问法</text>
+                <text x="40" y="108" font-size="11" fill="#6B6862">• 隔离失败助手历史回复</text>
+                <text x="40" y="126" font-size="11" fill="#6B6862">• 簇内相似问法折叠为主条</text>
+
+                <path d="M 198 95 L 228 95" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr5)" />
+
+                <rect x="230" y="42" width="224" height="106" rx="4" fill="#E7EDF3" stroke="#1B3A56" stroke-width="1.5" />
+                <text x="246" y="68" font-size="12.5" font-weight="600" fill="#1B3A56">2. 键盘极速审核流</text>
+                <text x="246" y="90" font-size="11" fill="#16181C">• 阅读焦点：「必须做到」条款</text>
+                <text x="246" y="108" font-size="11" fill="#16181C">• Enter 确认跳下一条 / E 编辑</text>
+                <text x="246" y="126" font-size="11" fill="#16181C">• X + 1~4 驳回 / Ctrl+Z 撤销</text>
+
+                <path d="M 454 95 L 484 95" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr5)" />
+
+                <rect x="486" y="42" width="200" height="106" rx="4" fill="#FFFFFF" stroke="#1B3A56" />
+                <text x="502" y="68" font-size="12.5" font-weight="600" fill="#16181C">3. 标准化资产导出</text>
+                <text x="502" y="90" font-size="11" fill="#6B6862">• 导出已确认用例 (.jsonl)</text>
+                <text x="502" y="108" font-size="11" fill="#6B6862">• 下载 promptfoo.yaml 配置</text>
+                <text x="502" y="126" font-size="11" fill="#6B6862">• 支持 /evals 跨任务统一导出</text>
+
+                <path d="M 686 95 L 716 95" stroke="#1B3A56" stroke-width="1.5" marker-end="url(#arr5)" />
+
+                <rect x="718" y="42" width="174" height="106" rx="4" fill="#EAF1EC" stroke="#2E6B4A" />
+                <text x="734" y="68" font-size="12.5" font-weight="600" fill="#2E6B4A">4. 自动化回归防复发</text>
+                <text x="734" y="90" font-size="11" fill="#2E6B4A">Prompt 迭代或修复上线前</text>
+                <text x="734" y="108" font-size="11" fill="#2E6B4A">用 promptfoo 跑通全部条款</text>
+                <text x="734" y="126" font-size="11" fill="#2E6B4A">验证旧坑不再重现</text>
+              </svg>
+            </div>
+          </div>
+
+          <h4 style="margin: 18px 0 8px; font-size: 14px;">评测工作台键盘快捷键速查表（非只读任务生效）</h4>
+          <div class="kbd-grid">
+            <div class="kbd-card"><kbd>J</kbd> / <kbd>↓</kbd><span>切换到下一条用例</span></div>
+            <div class="kbd-card"><kbd>K</kbd> / <kbd>↑</kbd><span>切换到上一条用例</span></div>
+            <div class="kbd-card"><kbd>Enter</kbd><span>确认当前条并跳至下一条</span></div>
+            <div class="kbd-card"><kbd>Ctrl</kbd>+<kbd>Enter</kbd><span>确认当前条并留在原地</span></div>
+            <div class="kbd-card"><kbd>E</kbd><span>内联编辑 Rubric 条款</span></div>
+            <div class="kbd-card"><kbd>X</kbd> 后 <kbd>1</kbd>–<kbd>4</kbd><span>4 选 1 原因快速驳回</span></div>
+            <div class="kbd-card"><kbd>S</kbd><span>跳过并移至当前队列末尾</span></div>
+            <div class="kbd-card"><kbd>Ctrl</kbd>+<kbd>Z</kbd><span>撤销上一次审核（20 步栈）</span></div>
+            <div class="kbd-card"><kbd>Esc</kbd><span>关闭驳回浮层或退出编辑</span></div>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（审核与导出步骤）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>查看待审队列与单条详情</h4>
+                  <p>左侧栏按 <code>全部 / 待审 / 已确认 / 已驳回</code> 筛选队列；右侧依次呈现 <strong>输入、纯用户前序上下文、Rubric「必须做到 / 不得做到」条款</strong>，以及被折叠的相似重复问法列表与原始会话跳转链接。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>使用键盘流极速审核</h4>
+                  <p>审核正常用例直接按 <kbd>Enter</kbd> 确认并进下一条；需微调判定标准时按 <kbd>E</kbd> 编辑保存；若用例质量不达标（如过于宽泛、上下文不足、未构成错误、口径不符），按 <kbd>X</kbd> 后直接按 <kbd>1</kbd>–<kbd>4</kbd> 驳回；误操作随时按 <kbd>Ctrl+Z</kbd> 撤销。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">03</span>
+                <div class="step-body">
+                  <h4>导出 JSONL 或 promptfoo.yaml</h4>
+                  <p>点击底部操作栏的 <strong>「导出 JSONL」</strong> 或 <strong>「下载 promptfoo.yaml」</strong>（只导出已确认用例；若全为草稿则导出全量）；也可以通过左侧主导航 <strong>「评测集」</strong>（<code>/evals</code>）集中查看与下载所有历史任务的评测包。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M9 数据集资产台账 -->
+        <section class="doc-section" id="mod-09">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M9</span>
+              <h2>数据集资产台账</h2>
+            </div>
+            <span class="route-pill">GET /datasets</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              集中盘点所有已成功导入并完成脱敏的对话日志资产，清晰记录每份数据的来源格式、采样策略、坏行隔离数、体积和入库时间，便于复查数据口径。
+            </p>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>核对已入库资产明细</h4>
+                  <p>点击左侧导航 <strong>「数据集」</strong>，在表格中查看每份数据集的名称、ID、原始格式、采样方式（全量 / 随机 N 条）、总记录数、跳过坏行数与文件大小。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>快捷发起新导入</h4>
+                  <p>点击右上角 <strong>「导入日志」</strong> 按钮直接跳回四步导入向导。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M10 系统设置五大分区 -->
+        <section class="doc-section" id="mod-10">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M10</span>
+              <h2>系统设置五大分区</h2>
+            </div>
+            <span class="route-pill">GET /settings</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              全局配置模型接入、成本核算、机会评分标准、隐私正则防线和聚类的算法超参。所有修改保存后立即写入数据库，对<strong>后续新建的分析任务</strong>生效（不影响已完成的旧报告）。
+            </p>
+          </div>
+
+          <div class="tabs-bar" role="tablist" aria-label="系统设置五大分区">
+            <button type="button" class="tab-btn active" data-tab="tab-models">1. 模型映射</button>
+            <button type="button" class="tab-btn" data-tab="tab-pricing">2. 价目表</button>
+            <button type="button" class="tab-btn" data-tab="tab-weights">3. 默认权重</button>
+            <button type="button" class="tab-btn" data-tab="tab-redaction">4. 脱敏规则</button>
+            <button type="button" class="tab-btn" data-tab="tab-clustering">5. 聚类参数</button>
+          </div>
+
+          <div class="tab-panel active" id="tab-models">
+            <h4 class="print-tab-title">1. 模型映射（Models）</h4>
+            <p style="margin-top:0;"><strong>作用：</strong>控制底层调用模拟模型还是真实 OpenAI 兼容大模型，并对不同难度阶段分级路由以节省成本。</p>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>选择 Provider 类型</h4>
+                  <p>离线零费用体验保持 <code>mock</code>；接入真实大模型时切至 <code>openai_compatible</code>，填写接口地址 <code>base_url</code> 与每分钟请求上限（RPM）。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>分级指定模型</h4>
+                  <p>分别填写 <code>cheap</code>（如 <code>deepseek-chat</code>，负责大批量逐条打标）、<code>strong</code>（如 <code>qwen-plus</code>，负责簇命名与建议归纳）和 <code>judge</code>（负责评测条款提取），点击保存。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="tab-panel" id="tab-pricing">
+            <h4 class="print-tab-title">2. 价目表与预算上限（Pricing）</h4>
+            <p style="margin-top:0;"><strong>作用：</strong>让导入向导的费用预估和任务运行中的实时费用守卫保持准确。</p>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>维护模型单价（¥ / 1M tokens）</h4>
+                  <p>按输入单价与输出单价填写或新增模型报价行（例如 <code>deepseek-chat</code> 输入 ¥2.0 / 输出 ¥8.0）。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>设置全局默认预算上限</h4>
+                  <p>修改默认预算（如 <code>¥60</code>），导入第 4 步新建任务时会自动以此作为初始预算熔断线。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="tab-panel" id="tab-weights">
+            <h4 class="print-tab-title">3. 默认权重与业务价值（Scoring）</h4>
+            <p style="margin-top:0;"><strong>作用：</strong>统一团队对“什么是高价值需求”的评判口径。</p>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>切换默认排序预设</h4>
+                  <p>在预设方案（均衡 / 重失败 / 重不满 / 重价值）中选择默认激活口径。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>配置各业务大类的价值分</h4>
+                  <p>按业务重要度调整或新增大类价值权重（如「售后退款」<code>4.0</code>、「账户安全」<code>4.0</code>、「优惠活动」<code>2.5</code>），直接影响机会公式中的 <code>value_weight</code>。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="tab-panel" id="tab-redaction">
+            <h4 class="print-tab-title">4. 全局脱敏规则（Redaction）</h4>
+            <p style="margin-top:0;"><strong>作用：</strong>管理新任务默认启用的 PII 屏蔽规则，并提供防 ReDoS 与误伤校验器。</p>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>开关内置规则并保存</h4>
+                  <p>勾选或关闭内置 5 条规则后保存，新导入任务将在第 3 步默认沿用此开关状态。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>测试并新增自定义正则</h4>
+                  <p>填写规则名称、正则表达式和替换占位符，点击测试按钮在内置 100 条样本上验证正则合法性、耗时安全性与命中样例，校验通过后保存入库。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="tab-panel" id="tab-clustering">
+            <h4 class="print-tab-title">5. 聚类参数（Clustering）</h4>
+            <p style="margin-top:0;"><strong>作用：</strong>微调向量模型、降维与 HDBSCAN 密度聚类的粒度。</p>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>配置向量化模型与批次</h4>
+                  <p>可设置 <code>embedding_provider</code>（默认 <code>auto</code>）、<code>embedding_model</code>（如 <code>BAAI/bge-m3</code>）、<code>batch_size</code>（默认 <code>32</code>）和随机种子。</p>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>调节成簇与长尾收拢阈值</h4>
+                  <p>支持调整 UMAP 降维阈值（默认 <code>3000</code>）与维度（<code>5</code>）、<code>min_cluster_size_ratio</code>（<code>0.005</code>）、<code>min_cluster_size_floor</code>（<code>10</code>）、长尾归「其他」阈值（<code>0.005</code>）和最大命名簇数（<code>60</code>）。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- M11 CLI 质量校准与脚本 -->
+        <section class="doc-section" id="mod-11">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">M11</span>
+              <h2>命令行质量校准与运维脚本</h2>
+            </div>
+            <span class="route-pill">services/api/scripts/</span>
+          </div>
+
+          <div class="purpose-box">
+            <div class="purpose-title">有什么作用</div>
+            <p>
+              在你调整打标 Prompt 或接入新的大模型后，通过人工标注黄金数据集量化跑分，用数据证明 Prompt 确实变准了、成本没有失控，而不是凭感觉调参。
+            </p>
+          </div>
+
+          <div class="steps-card">
+            <h3 class="steps-title">怎么用（常用命令行）</h3>
+            <ol class="step-list">
+              <li class="step-item">
+                <span class="step-badge">01</span>
+                <div class="step-body">
+                  <h4>运行打标 Prompt 质量校准（<code>eval_labels.py</code>）</h4>
+                  <p>输出意图领域准确率、Cohen's Kappa、6 类失败各自召回率、证据实串有效率与总花费；加 <code>--write-db</code> 可将本次成绩记入数据库 <code>eval_runs</code> 表用于跨版本对比。</p>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>PowerShell（在 services/api 目录下执行）</span>
+                      <button type="button" class="copy-btn" data-copy="cd services/api; .\.venv\Scripts\python.exe -m scripts.eval_labels --prompt-version v0.3 --dataset-path data/gold/gold_200.jsonl --provider mock --write-db">复制</button>
+                    </div>
+                    <pre><code>cd services/api
+.\.venv\Scripts\python.exe -m scripts.eval_labels --prompt-version v0.3 --dataset-path data/gold/gold_200.jsonl --provider mock --write-db</code></pre>
+                  </div>
+                </div>
+              </li>
+              <li class="step-item">
+                <span class="step-badge">02</span>
+                <div class="step-body">
+                  <h4>一键重置演示数据（<code>seed_demo.py</code>）</h4>
+                  <p>清理并重新跑一遍 100 条演示数据集的 7 阶段流水线，生成开箱即用的只读示例报告。</p>
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span>PowerShell（在 services/api 目录下执行）</span>
+                      <button type="button" class="copy-btn" data-copy="cd services/api; .\.venv\Scripts\python.exe -m scripts.seed_demo --reset">复制</button>
+                    </div>
+                    <pre><code>cd services/api
+.\.venv\Scripts\python.exe -m scripts.seed_demo --reset</code></pre>
+                  </div>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <!-- 12 上线切换与注意事项 -->
+        <section class="doc-section" id="sec-checklist">
+          <div class="section-head">
+            <div class="section-head-left">
+              <span class="section-num">12</span>
+              <h2>切换真实大模型 Checklist 与常见提醒</h2>
+            </div>
+            <span class="route-pill">Production Checklist</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="mini-card">
+              <h4>从离线 Mock 切换到真实大模型（3 步）</h4>
+              <ul>
+                <li><strong>第 1 步（密钥环境变量）：</strong>在根目录创建 <code>.env</code>（参考 <code>.env.example</code>），填入 <code>LLM_API_KEY</code> 与可选 <code>LLM_BASE_URL</code>，重启后端服务。</li>
+                <li><strong>第 2 步（路由与报价）：</strong>进入 <code>/settings</code> →「模型映射」切为 <code>openai_compatible</code>，填写模型名；在「价目表」核对各模型每 1M tokens 单价。</li>
+                <li><strong>第 3 步（抽样校准）：</strong>先用真实模型跑 <code>eval_labels.py --provider openai_compatible</code> 或先导入 100–500 条采样任务验证精度与费用，再放大到全量。</li>
+              </ul>
+            </div>
+
+            <div class="mini-card">
+              <h4>已知边界与使用提示</h4>
+              <ul>
+                <li><strong>只读演示 vs 自建任务：</strong><code>/jobs/demo/*</code> 全站锁定写操作；请通过 <code>/import</code> 上传 <code>demo_100.jsonl</code> 或业务日志体验完整可写功能。</li>
+                <li><strong>非结构化隐私：</strong>内置正则主要覆盖结构化敏感字段，对“口语化姓名 + 模糊门牌”建议在 <code>privacy/redactor.py</code> 前置本地 NER 或增加自定义正则。</li>
+                <li><strong>极小样本聚类：</strong>单次分析少于 100 条且话题很散时，HDBSCAN 容易归入噪声；可在 <code>/map</code> 中手动重命名、合并或调小聚类比例阈值。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="callout callout-success">
+            <strong>配套文档索引：</strong>5 分钟演示口播脚本见 <code>docs/demo-script.md</code>；系统实测指标与已知取舍见根目录 <code>README.md</code>；5 份架构决策记录位于 <code>docs/adr/</code>。
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <button type="button" class="back-top" id="backTopBtn" title="返回顶部">↑ 返回顶部</button>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // 1. 阅读进度条 & 返回顶部按钮 & ScrollSpy 目录高亮
+      var progressEl = document.getElementById('readProgress');
+      var backTopBtn = document.getElementById('backTopBtn');
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll('.sidebar .nav-link'));
+      var sectionIds = navLinks.map(function (a) { return a.getAttribute('href').slice(1); });
+      var sections = sectionIds.map(function (id) { return document.getElementById(id); }).filter(Boolean);
+
+      function onScroll() {
+        var docH = document.documentElement.scrollHeight - window.innerHeight;
+        var pct = docH > 0 ? Math.min(100, Math.max(0, (window.scrollY / docH) * 100)) : 0;
+        if (progressEl) progressEl.style.width = pct.toFixed(1) + '%';
+        if (backTopBtn) {
+          if (window.scrollY > 360) backTopBtn.classList.add('show');
+          else backTopBtn.classList.remove('show');
+        }
+
+        var currentId = sectionIds[0];
+        var threshold = window.scrollY + 120;
+        for (var i = 0; i < sections.length; i++) {
+          if (sections[i].offsetTop <= threshold) {
+            currentId = sections[i].id;
+          }
+        }
+        navLinks.forEach(function (link) {
+          var target = link.getAttribute('href').slice(1);
+          if (target === currentId) link.classList.add('active');
+          else link.classList.remove('active');
+        });
+      }
+
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+
+      if (backTopBtn) {
+        backTopBtn.addEventListener('click', function () {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+
+      // 2. 侧栏目录检索过滤
+      var searchInput = document.getElementById('navSearch');
+      var searchClear = document.getElementById('navSearchClear');
+      var navGroups = Array.prototype.slice.call(document.querySelectorAll('.sidebar .nav-group'));
+
+      function filterNav() {
+        var q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        if (searchClear) searchClear.style.display = q ? 'block' : 'none';
+        navGroups.forEach(function (group) {
+          var items = Array.prototype.slice.call(group.querySelectorAll('li'));
+          var visibleCount = 0;
+          items.forEach(function (li) {
+            var text = li.textContent.toLowerCase();
+            var match = !q || text.indexOf(q) !== -1;
+            li.style.display = match ? '' : 'none';
+            if (match) visibleCount++;
+          });
+          group.style.display = visibleCount > 0 ? '' : 'none';
+        });
+      }
+
+      if (searchInput) {
+        searchInput.addEventListener('input', filterNav);
+      }
+      if (searchClear) {
+        searchClear.addEventListener('click', function () {
+          searchInput.value = '';
+          filterNav();
+          searchInput.focus();
+        });
+      }
+
+      // 3. 移动端目录抽屉
+      var mobileBtn = document.getElementById('mobileMenuBtn');
+      var mobileDrawer = document.getElementById('mobileDrawer');
+      var sidebarNav = document.getElementById('sidebarNavContainer');
+      if (mobileDrawer && sidebarNav) {
+        mobileDrawer.innerHTML = sidebarNav.innerHTML;
+        mobileDrawer.querySelectorAll('a').forEach(function (a) {
+          a.addEventListener('click', function () {
+            mobileDrawer.classList.remove('open');
+          });
+        });
+      }
+      if (mobileBtn && mobileDrawer) {
+        mobileBtn.addEventListener('click', function () {
+          mobileDrawer.classList.toggle('open');
+        });
+      }
+
+      // 4. 代码块一键复制
+      document.querySelectorAll('.copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy') || '';
+          var done = function () {
+            var old = btn.textContent;
+            btn.textContent = '已复制';
+            btn.classList.add('copied');
+            setTimeout(function () {
+              btn.textContent = old;
+              btn.classList.remove('copied');
+            }, 1600);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(done);
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+            done();
+          }
+        });
+      });
+
+      // 5. 系统设置 5 标签 Tab 切换
+      var tabBtns = Array.prototype.slice.call(document.querySelectorAll('.tab-btn'));
+      var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
+      tabBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var targetId = btn.getAttribute('data-tab');
+          tabBtns.forEach(function (b) { b.classList.remove('active'); });
+          tabPanels.forEach(function (p) { p.classList.remove('active'); });
+          btn.classList.add('active');
+          var targetEl = document.getElementById(targetId);
+          if (targetEl) targetEl.classList.add('active');
+        });
+      });
+
+      // 6. 机会排序四维滑块本地实时重排模拟（复刻 computeLocalOpportunityScore 公式）
+      var sampleOpps = [
+        {
+          id: 'c1',
+          title: '退款进度追问 · 未同步打款节点导致反复询问',
+          cat: '售后退款',
+          share: 0.18,
+          failure_rate: 0.55,
+          value_weight: 4.0,
+          dsat_coeff: 1.42
+        },
+        {
+          id: 'c2',
+          title: '专票抬头修改 · 开票接口超时与意图答偏',
+          cat: '发票税务',
+          share: 0.14,
+          failure_rate: 0.61,
+          value_weight: 3.0,
+          dsat_coeff: 1.28
+        },
+        {
+          id: 'c3',
+          title: '异地登录风控解锁 · 验证入口引导错误',
+          cat: '账户安全',
+          share: 0.09,
+          failure_rate: 0.44,
+          value_weight: 4.0,
+          dsat_coeff: 1.55
+        },
+        {
+          id: 'c4',
+          title: '满减券叠加规则咨询 · 未告知退单失效条款',
+          cat: '优惠活动',
+          share: 0.21,
+          failure_rate: 0.28,
+          value_weight: 2.5,
+          dsat_coeff: 1.15
+        }
+      ];
+
+      var rngs = {
+        w1: document.getElementById('rngW1'),
+        w2: document.getElementById('rngW2'),
+        w3: document.getElementById('rngW3'),
+        w4: document.getElementById('rngW4')
+      };
+      var vals = {
+        w1: document.getElementById('valW1'),
+        w2: document.getElementById('valW2'),
+        w3: document.getElementById('valW3'),
+        w4: document.getElementById('valW4')
+      };
+      var simCardsEl = document.getElementById('simCards');
+      var presetBtns = Array.prototype.slice.call(document.querySelectorAll('.preset-btn'));
+
+      function calcScore(item, w) {
+        return (
+          Math.pow(item.share, w.w1) *
+          Math.pow(item.failure_rate, w.w2) *
+          Math.pow(item.value_weight, w.w3) *
+          Math.pow(item.dsat_coeff, w.w4)
+        );
+      }
+
+      function renderSim() {
+        if (!rngs.w1 || !simCardsEl) return;
+        var w = {
+          w1: parseFloat(rngs.w1.value),
+          w2: parseFloat(rngs.w2.value),
+          w3: parseFloat(rngs.w3.value),
+          w4: parseFloat(rngs.w4.value)
+        };
+        vals.w1.textContent = w.w1.toFixed(1);
+        vals.w2.textContent = w.w2.toFixed(1);
+        vals.w3.textContent = w.w3.toFixed(1);
+        vals.w4.textContent = w.w4.toFixed(1);
+
+        var sorted = sampleOpps
+          .map(function (it) {
+            return { item: it, score: calcScore(it, w) };
+          })
+          .sort(function (a, b) {
+            return b.score - a.score;
+          });
+
+        simCardsEl.innerHTML = sorted
+          .map(function (entry, idx) {
+            var it = entry.item;
+            var isTop = idx === 0;
+            return (
+              '<div class="sim-card' + (isTop ? ' top1' : '') + '">' +
+                '<div style="min-width:0;">' +
+                  '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                    '<span class="sim-rank">#' + (idx + 1) + '</span>' +
+                    '<strong style="font-size:13.5px;">' + it.title + '</strong>' +
+                    (isTop ? '<span class="badge badge-judgment">建议 · 需人工判断</span>' : '') +
+                  '</div>' +
+                  '<div style="font-size:12px;color:var(--color-ink-muted);margin-top:4px;" class="tabular-nums">' +
+                    it.cat + ' · 占比 ' + (it.share * 100).toFixed(0) + '% · 失败率 ' + (it.failure_rate * 100).toFixed(0) +
+                    '% · 价值 ' + it.value_weight.toFixed(1) + ' · 不满系数 ' + it.dsat_coeff.toFixed(2) +
+                  '</div>' +
+                '</div>' +
+                '<div class="sim-score tabular-nums">' + entry.score.toFixed(4) + '</div>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
+
+      ['w1', 'w2', 'w3', 'w4'].forEach(function (k) {
+        if (rngs[k]) {
+          rngs[k].addEventListener('input', function () {
+            presetBtns.forEach(function (b) { b.classList.remove('active'); });
+            renderSim();
+          });
+        }
+      });
+
+      presetBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var parts = btn.getAttribute('data-preset').split(',');
+          rngs.w1.value = parts[0];
+          rngs.w2.value = parts[1];
+          rngs.w3.value = parts[2];
+          rngs.w4.value = parts[3];
+          presetBtns.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          renderSim();
+        });
+      });
+
+      renderSim();
+    })();
+  </script>
+</body>
+</html>

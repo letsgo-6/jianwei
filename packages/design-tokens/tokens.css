@@ -1,0 +1,206 @@
+/* 由 packages/design-tokens/build-tokens.mjs 自动生成，请勿手工修改 */
+:root {
+  /* ── color ── */
+  /* color.neutral */
+  /* 全站页面底色。禁止用纯白作页面底。 */
+  --color-paper: #FAF9F6;
+  /* 卡片、面板、表格行底色。 */
+  --color-surface: #FFFFFF;
+  /* 内嵌区、代码块、输入框内底、表格斑马行。 */
+  --color-surface-sunken: #F5F3EE;
+  /* 列表行与图元 hover 背景。 */
+  --color-surface-hover: #F3F1EB;
+  /* 选中行背景（accent 的 8% 洗色）。 */
+  --color-surface-selected: #E7EDF3;
+  /* 1px 结构细线、表格横线。仅装饰，对比度 1.24:1。 */
+  --color-line: #E4E1DA;
+  /* 控件可见边界。对比度 3.5:1，输入框/复选/滑块必须用这个。 */
+  --color-line-strong: #8A857A;
+  /* 正文与标题。对纸底 16.9:1。 */
+  --color-ink: #16181C;
+  /* 次级文字、说明、图例。对纸底 5.3:1。文字最浅档。 */
+  --color-ink-muted: #6B6862;
+  /* 仅禁用态，必须配 aria-disabled。 */
+  --color-ink-disabled: #A8A49C;
+  /* 深底上的文字。 */
+  --color-ink-inverse: #FAF9F6;
+  /* color.accent */
+  /* 深墨蓝。主按钮、链接、选中态、图表主轴。对纸底 11.2:1。 */
+  --color-accent: #1B3A56;
+  /* 主按钮 hover、链接 hover。对纸底 7.6:1。 */
+  --color-accent-hover: #2A5478;
+  /* 主按钮 active。 */
+  --color-accent-pressed: #14293D;
+  /* 证据高亮底、选中行底。浅到可与正文共存。 */
+  --color-accent-wash: #E7EDF3;
+  /* 证据高亮的下划线与左边线。 */
+  --color-accent-line: #7D97B0;
+  /* color.judgment */
+  /* 琥珀语义文字（深赭）。对纸底 6.0:1。仅用于『建议 · 需人工判断』。 */
+  --color-judgment: #8A5300;
+  /* 琥珀标签底。永远不用于大块填充。 */
+  --color-judgment-wash: #FDF3E3;
+  /* 琥珀标签描边。 */
+  --color-judgment-line: #E8C89A;
+  /* color.semantic */
+  /* 成功。对纸底 6.0:1。低频使用。 */
+  --color-success: #2E6B4A;
+  /* 成功徽标底。 */
+  --color-success-wash: #EAF1EC;
+  /* 警示图元（图标、点、条）。对纸底 4.7:1。 */
+  --color-warn: #A85B32;
+  /* 警示文字。对纸底 6.3:1，对警示洗色 5.7:1。 */
+  --color-warn-text: #8F4A26;
+  /* 警示徽标底。 */
+  --color-warn-wash: #F8EBE5;
+  /* 危险。文字与图元通用。对纸底 8.5:1。 */
+  --color-danger: #8C1F2F;
+  /* 危险徽标底。 */
+  --color-danger-wash: #F7E7E9;
+  /* 中性徽标底（已完成、待开始）。 */
+  --color-neutral-badge: #EDEAE3;
+  /* color.sequential */
+  /* 失败率 < 5%。暖石。标签用 ink，14.0:1。 */
+  --color-seq-1: #E9E4D9;
+  /* 5% ≤ 失败率 < 15%。沙。标签用 ink，11.0:1。 */
+  --color-seq-2: #DCC9A6;
+  /* 15% ≤ 失败率 < 30%。陶土。标签用 ink，7.0:1。 */
+  --color-seq-3: #C79A6B;
+  /* 30% ≤ 失败率 < 45%。赤陶。标签改白，4.6:1。 */
+  --color-seq-4: #B0603C;
+  /* 45% ≤ 失败率 < 60%。砖。标签用白，6.9:1。 */
+  --color-seq-5: #94402F;
+  /* 失败率 ≥ 60%。绛。标签用白，11.2:1。 */
+  --color-seq-6: #6B2226;
+  /* color.categorical */
+  /* 墨蓝。对纸底 13.0:1。 */
+  --color-cat-1: #16324A;
+  /* 天青。4.2:1。 */
+  --color-cat-2: #3A7CB8;
+  /* 松石。5.6:1。 */
+  --color-cat-3: #1F6F6B;
+  /* 赭石。3.9:1。 */
+  --color-cat-4: #A8741A;
+  /* 朱砂。6.1:1。 */
+  --color-cat-5: #A63A2B;
+  /* 绛紫。6.9:1。 */
+  --color-cat-6: #8B3A62;
+  /* 黛紫。8.6:1。 */
+  --color-cat-7: #4E3F7A;
+  /* 褐。6.3:1。 */
+  --color-cat-8: #6B5A3E;
+  /* 『其他』固定灰。任何情况下不参与轮转。 */
+  --color-cat-other: #A8A49C;
+  /* ── typography ── */
+  /* 标题与报告正文。拉丁来自 next/font/google，中文走系统宋体栈，不引入中文字体文件。 */
+  --font-display: "Newsreader", "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
+  /* 全部界面控件与表格。 */
+  --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  /* 会话 ID、正则、时间戳、公式。禁止用于 KPI 数字。 */
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  /* 键位提示、图表轴标签、表格元信息。字距 0.01em。 */
+  --text-2xs: 11px / 16px;
+  /* 徽标、图例、KPI 副标题、区块计数。 */
+  --text-xs: 12px / 18px;
+  /* 表格正文、次要表单、卡片描述。 */
+  --text-sm: 13px / 20px;
+  /* 界面默认字号。任何未指定的文本都用它。 */
+  --text-base: 14px / 22px;
+  /* 会话正文、报告导语、评测用例 input。 */
+  --text-md: 16px / 28px;
+  /* 区块标题、报告导语（衬线）。 */
+  --text-lg: 20px / 30px;
+  /* 页面主标题 H1（衬线）。 */
+  --text-xl: 24px / 32px;
+  /* 报告封面标题。 */
+  --text-2xl: 32px / 40px;
+  /* KPI 数字（衬线 + 表格数字）。 */
+  --text-3xl: 40px / 44px;
+  /* 全局唯一焦点数字，只允许出现在 /overview 的失败率上。 */
+  --text-4xl: 56px / 56px;
+  /* 正文。 */
+  --weight-regular: 400;
+  /* 控件文字、表格列头、次级强调。 */
+  --weight-medium: 500;
+  /* 标题与数字。不使用 700 及以上。 */
+  --weight-semi: 600;
+  /* 仅用于 24px 以上的拉丁标题；中文标题不设字距。 */
+  --tracking-display: -0.01em;
+  /* 所有数字容器必须启用 tabular-nums（tnum 1, lnum 1）：KPI、表格、计数、成本、百分比。 */
+  --num: tabular-nums;
+  /* ── spacing ── */
+  --space-0: 0px;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+  --space-10: 40px;
+  --space-11: 48px;
+  --space-12: 64px;
+  --space-13: 80px;
+  /* ── radius ── */
+  /* 标签、脱敏占位、徽标、图表单元格。 */
+  --radius-xs: 2px;
+  /* 按钮、输入框、下拉项、表格容器。 */
+  --radius-sm: 4px;
+  /* 卡片、面板、弹层。全站最大圆角。禁止 8px 以上与全圆。 */
+  --radius-md: 6px;
+  /* ── border ── */
+  /* 区块分隔、表格横线、卡片描边。 */
+  --border-hairline: 1px solid var(--color-line);
+  /* 输入框、下拉框、复选框、滑块轨的可见边界。 */
+  --border-strong: 1px solid var(--color-line-strong);
+  /* 选中卡片、当前页签。 */
+  --border-accent: 1px solid var(--color-accent);
+  /* 阅读页用户消息的左侧竖线。 */
+  --border-left-rule: 2px solid var(--color-line);
+  /* ── shadow ── */
+  /* 下拉、Popover、Tooltip。唯一允许出现在静态区块之外的阴影。 */
+  --shadow-popover: 0 1px 2px rgba(22,24,28,0.06), 0 4px 12px rgba(22,24,28,0.08);
+  /* Dialog、命令面板。卡片/KPI/表格/面板一律 0 阴影。 */
+  --shadow-modal: 0 4px 12px rgba(22,24,28,0.10), 0 16px 48px rgba(22,24,28,0.16);
+  /* ── motion ── */
+  /* hover、按钮按下、颜色变化。 */
+  --duration-fast: 150ms;
+  /* 选中、展开、列表重排（FLIP）。 */
+  --duration-base: 200ms;
+  /* 面板滑入、下钻过渡、Dialog 进出。 */
+  --duration-slow: 250ms;
+  /* 全站唯一缓动。禁止 ease-in-out 与弹簧曲线。 */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* ── zIndex ── */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-popover: 30;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+  --z-command: 80;
+  /* ── layout ── */
+  --sidebar-w: 224px;
+  --sidebar-w-collapsed: 56px;
+  --contextbar-h: 56px;
+  --tabbar-h: 44px;
+  --pageheader-h: 72px;
+  --sectionheader-h: 48px;
+  --toolbar-h: 48px;
+  --row-comfortable: 56px;
+  --row-compact: 44px;
+  --content-max: 1136px;
+  --reading-col: 680px;
+  --rail-w: 320px;
+  --gutter: 24px;
+  --grid-cols: 12;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+}

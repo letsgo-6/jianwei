@@ -1,0 +1,9 @@
+{
+  "name": "@jw/design-tokens",
+  "version": "1.0.0",
+  "private": true,
+  "description": "见微前端设计系统 Design Tokens（源自 04_设计规格_见微.md）",
+  "scripts": {
+    "build": "node build-tokens.mjs"
+  }
+}

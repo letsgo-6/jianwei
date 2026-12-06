@@ -1,0 +1,8 @@
+﻿$ErrorActionPreference = "Stop"
+Write-Host "见微（Jianwei）演示访问入口："
+Write-Host "  工作台首页：   http://127.0.0.1:3000/"
+Write-Host "  示例报告概览： http://127.0.0.1:3000/jobs/demo/overview"
+Write-Host "  意图地图：     http://127.0.0.1:3000/jobs/demo/map"
+Write-Host "  机会排序：     http://127.0.0.1:3000/jobs/demo/opportunities"
+Write-Host "  评测工作台：   http://127.0.0.1:3000/jobs/demo/evals"
+Write-Host "`n若服务尚未启动，可运行：powershell -ExecutionPolicy Bypass -File scripts/dev.ps1"

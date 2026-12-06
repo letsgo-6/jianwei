@@ -1,0 +1,110 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jianwei-api"
+version = "0.1.0"
+description = "见微（Jianwei）对话分析工作台后端 API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32,<1.0",
+    "pydantic>=2.9,<3.0",
+    "pydantic-settings>=2.6,<3.0",
+    "sqlalchemy>=2.0.35,<2.1",
+    "alembic>=1.13,<2.0",
+    "python-multipart>=0.0.12,<1.0",
+    "ijson>=3.3.0,<4.0",
+    "numpy>=2.0,<3.0",
+    "scikit-learn>=1.5,<2.0",
+]
+
+[project.optional-dependencies]
+ml = [
+    "sentence-transformers>=3.0,<4.0",
+    "umap-learn>=0.5.6,<1.0",
+]
+dev = [
+    "pytest>=8.3,<9.0",
+    "pytest-asyncio>=0.24,<1.0",
+    "httpx>=0.27,<1.0",
+    "ruff>=0.7,<1.0",
+    "import-linter>=2.1,<3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "l1-no-import-l2"
+type = "forbidden"
+source_modules = [
+    "app.ingest",
+    "app.privacy",
+]
+forbidden_modules = [
+    "app.analysis",
+]
+
+[[tool.importlinter.contracts]]
+name = "l4-no-import-l2"
+type = "forbidden"
+source_modules = [
+    "app.api",
+]
+forbidden_modules = [
+    "app.analysis",
+]
+
+[[tool.importlinter.contracts]]
+name = "l3-readonly-boundary"
+type = "forbidden"
+source_modules = [
+    "app.query",
+]
+forbidden_modules = [
+    "app.llm",
+    "app.ingest",
+    "app.analysis",
+]
+
+[[tool.importlinter.contracts]]
+name = "gateway-strict-boundary"
+type = "forbidden"
+source_modules = [
+    "app.ingest",
+    "app.query",
+    "app.export",
+    "app.api.routers",
+    "app.analysis",
+]
+forbidden_modules = [
+    "app.llm.gateway",
+]
+
+[[tool.importlinter.contracts]]
+name = "routers-no-direct-models-write-analysis"
+type = "forbidden"
+source_modules = [
+    "app.api.routers",
+]
+forbidden_modules = [
+    "app.analysis",
+    "app.llm",
+]
