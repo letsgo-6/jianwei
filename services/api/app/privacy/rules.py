@@ -1,6 +1,11 @@
 """脱敏规则注册表、格式校验器（GB11643 / Luhn / 手机号 / 地址）与自定义正则校验。"""
 
+import json
 import re
+import re._parser as sre_parse
+import subprocess
+import sys
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -193,13 +198,128 @@ def compile_rules(configs: Iterable[RedactionRuleConfig]) -> list[CompiledRule]:
     return compiled
 
 
+_MAX_CUSTOM_REGEX_LEN = 512
+_SAFE_REGEX_CACHE: set[str] = set()
+_REDOS_PROBE_TEXTS: tuple[str, ...] = (
+    "a" * 36 + "!",
+    "0" * 36 + "!",
+    "a1_" * 20 + "@!",
+    "中" * 36 + "!",
+)
+_BUILTIN_REGEX_SET: frozenset[str] = frozenset(r.regex for r in _BUILTIN_RULES)
+
+
+def _node_has_repeat(node: object) -> bool:
+    if not isinstance(node, tuple) or len(node) < 2:
+        return False
+    op, av = node[0], node[1]
+    if op in (sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT):
+        if isinstance(av, tuple) and len(av) == 3 and av[1] > 1:
+            return True
+    if op == sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+        return any(_node_has_repeat(child) for child in av[3])
+    if op == sre_parse.BRANCH and isinstance(av, tuple) and len(av) >= 2:
+        return any(_node_has_repeat(child) for branch in av[1] for child in branch)
+    if op == sre_parse.ASSERT or op == sre_parse.ASSERT_NOT:
+        if isinstance(av, tuple) and len(av) >= 2:
+            return any(_node_has_repeat(child) for child in av[1])
+    return False
+
+
+def _node_has_branch(node: object) -> bool:
+    if not isinstance(node, tuple) or len(node) < 2:
+        return False
+    op, av = node[0], node[1]
+    if op == sre_parse.BRANCH:
+        return True
+    if op == sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+        return any(_node_has_branch(child) for child in av[3])
+    if op in (sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT):
+        if isinstance(av, tuple) and len(av) == 3:
+            return any(_node_has_branch(child) for child in av[2])
+    return False
+
+
+def _has_redos_ast(pattern_str: str) -> bool:
+    """基于标准库 re._parser 语法树检测高危嵌套量词与重复分支结构。"""
+    try:
+        parsed = sre_parse.parse(pattern_str)
+    except Exception:
+        return False
+
+    def _walk(items: Iterable[object], inside_repeat: bool) -> bool:
+        for item in items:
+            if not isinstance(item, tuple) or len(item) < 2:
+                continue
+            op, av = item[0], item[1]
+            if op in (sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT):
+                if isinstance(av, tuple) and len(av) == 3:
+                    _min_r, max_r, sub = av
+                    is_unbounded_or_multi = max_r > 1
+                    if inside_repeat and is_unbounded_or_multi:
+                        return True
+                    if is_unbounded_or_multi:
+                        if any(_node_has_repeat(c) or _node_has_branch(c) for c in sub):
+                            return True
+                    if _walk(sub, inside_repeat or is_unbounded_or_multi):
+                        return True
+            elif op == sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                if _walk(av[3], inside_repeat):
+                    return True
+            elif op == sre_parse.BRANCH and isinstance(av, tuple) and len(av) >= 2:
+                for branch in av[1]:
+                    if _walk(branch, inside_repeat):
+                        return True
+            elif op in (sre_parse.ASSERT, sre_parse.ASSERT_NOT):
+                if isinstance(av, tuple) and len(av) >= 2 and _walk(av[1], inside_repeat):
+                    return True
+        return False
+
+    return _walk(parsed, False)
+
+
+def _probe_regex_in_subprocess(pattern_str: str, texts: list[str]) -> tuple[bool, str | None]:
+    """在独立子进程中以 0.6s 硬超时执行对抗样本 + 真实样本耗时检测，防主线程挂死。"""
+    probe_script = (
+        "import json, re, sys, time; "
+        "payload = json.load(sys.stdin); "
+        "pat = re.compile(payload['pattern']); "
+        "t0 = time.perf_counter(); "
+        "[list(pat.finditer(t)) for t in payload['texts']]; "
+        "dt = (time.perf_counter() - t0) * 1000.0; "
+        "print(f'{dt:.2f}')"
+    )
+    probe_inputs = list(_REDOS_PROBE_TEXTS) + texts[:200]
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", probe_script],
+            input=json.dumps({"pattern": pattern_str, "texts": probe_inputs}),
+            capture_output=True,
+            text=True,
+            timeout=0.6,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "正则表达式执行超时（疑似存在 ReDoS 回溯风险），请收窄量词或改写规则"
+    if proc.returncode != 0:
+        return False, f"正则安全探针执行失败：{proc.stderr.strip()[:120]}"
+    try:
+        elapsed_ms = float(proc.stdout.strip())
+    except ValueError:
+        return True, None
+    if elapsed_ms > 150.0:
+        return False, f"正则表达式匹配耗时过长（{elapsed_ms:.0f}ms > 150ms），请简化量词"
+    return True, None
+
+
 def validate_custom_regex(
     pattern_str: str,
     sample_texts: Iterable[str] | None = None,
 ) -> tuple[bool, int, list[str], str | None]:
-    """校验自定义正则：编译通过、禁止匹配空串，并在 100 条样本上跑通不异常。"""
+    """校验自定义正则：语法、非空匹配、AST 防 ReDoS、子进程超时探针及样本命中统计。"""
     if not pattern_str or not pattern_str.strip():
         return False, 0, [], "正则表达式不能为空"
+    if len(pattern_str) > _MAX_CUSTOM_REGEX_LEN:
+        return False, 0, [], f"正则表达式长度超过上限（{_MAX_CUSTOM_REGEX_LEN} 字符）"
     try:
         compiled = re.compile(pattern_str)
     except re.error as exc:
@@ -208,9 +328,27 @@ def validate_custom_regex(
     if compiled.search("") is not None:
         return False, 0, [], "正则表达式不能匹配空字符串，请收窄匹配条件"
 
+    is_builtin = pattern_str in _BUILTIN_REGEX_SET
+    if not is_builtin and _has_redos_ast(pattern_str):
+        return (
+            False,
+            0,
+            [],
+            "正则表达式存在灾难性回溯（ReDoS）风险，请避免嵌套量词或重复交替分支",
+        )
+
     texts = list(sample_texts) if sample_texts is not None else list(_BENCHMARK_TEXTS)
+    if not is_builtin and pattern_str not in _SAFE_REGEX_CACHE:
+        safe, probe_err = _probe_regex_in_subprocess(pattern_str, texts)
+        if not safe:
+            return False, 0, [], probe_err
+        if len(_SAFE_REGEX_CACHE) >= 256:
+            _SAFE_REGEX_CACHE.clear()
+        _SAFE_REGEX_CACHE.add(pattern_str)
+
     hit_count = 0
     matches: list[str] = []
+    t_start = time.perf_counter()
     try:
         for text in texts:
             for m in compiled.finditer(text):
@@ -220,6 +358,8 @@ def validate_custom_regex(
                 hit_count += 1
                 if len(matches) < 5 and matched not in matches:
                     matches.append(matched)
+            if (time.perf_counter() - t_start) > 0.5:
+                return False, 0, [], "正则表达式匹配超时，请简化规则"
     except Exception as exc:
         return False, 0, [], f"正则执行异常：{exc}"
 

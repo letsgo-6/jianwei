@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.export.opportunity_md import render_opportunity_markdown
+from app.jobs.guards import ensure_job_writable
 from app.models.analysis import Opportunity
+from app.models.job import Job
 from app.query.opportunities import get_opportunity_detail, list_job_opportunities
 from app.schemas.opportunities import OpportunityDecisionRequest, OpportunityDecisionResponse
 
@@ -16,6 +18,8 @@ def decide_opportunity(
     db: Session,
     opportunity_id: str,
     payload: OpportunityDecisionRequest,
+    *,
+    allow_demo: bool = False,
 ) -> OpportunityDecisionResponse:
     """采纳、忽略或恢复待定机会卡片，并在忽略时强制校验原因非空。"""
     target = db.get(Opportunity, opportunity_id)
@@ -26,6 +30,7 @@ def decide_opportunity(
             status_code=404,
             details={"opportunity_id": opportunity_id},
         )
+    ensure_job_writable(db.get(Job, target.job_id), allow_demo=allow_demo)
 
     clean_reason = (payload.ignore_reason or "").strip() or None
     if payload.status == "ignored" and not clean_reason:

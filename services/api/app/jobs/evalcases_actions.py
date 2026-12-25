@@ -6,7 +6,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.jobs.guards import ensure_job_writable
 from app.models.eval import EvalCase
+from app.models.job import Job
 from app.query.evalcases import build_single_eval_case_read, compute_eval_case_stats
 from app.schemas.evalcases import (
     EvalCaseGenerateRequest,
@@ -34,6 +36,7 @@ async def trigger_evalcases_generation(
     payload: EvalCaseGenerateRequest,
 ) -> EvalCaseGenerateResponse:
     """委托已注册的流水线执行器生成评测用例。"""
+    ensure_job_writable(db.get(Job, job_id))
     if _evalgen_executor is None:
         raise AppError(
             code="E_EVALGEN_UNAVAILABLE",
@@ -47,6 +50,8 @@ def patch_eval_case(
     db: Session,
     case_id: str,
     payload: EvalCasePatchRequest,
+    *,
+    allow_demo: bool = False,
 ) -> EvalCasePatchResponse:
     """人工确认 / 编辑 Rubric / 驳回（强校验原因） / 撤销为待审。"""
     row = db.get(EvalCase, case_id)
@@ -57,6 +62,7 @@ def patch_eval_case(
             status_code=404,
             details={"evalcase_id": case_id},
         )
+    ensure_job_writable(db.get(Job, row.job_id), allow_demo=allow_demo)
 
     if payload.status == "rejected":
         reason = (payload.reject_reason or "").strip()

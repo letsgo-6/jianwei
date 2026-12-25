@@ -1,4 +1,14 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+
+function writePreservingEol(filePath, content) {
+  let eol = '\n';
+  if (existsSync(filePath)) {
+    const existing = readFileSync(filePath, 'utf-8');
+    if (existing.includes('\r\n')) eol = '\r\n';
+  }
+  const normalized = content.replace(/\r?\n/g, eol);
+  writeFileSync(filePath, normalized, 'utf-8');
+}
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,7 +55,7 @@ cssLines.push('  font-feature-settings: "tnum" 1, "lnum" 1;');
 cssLines.push('}');
 cssLines.push('');
 
-writeFileSync(resolve(__dirname, 'tokens.css'), cssLines.join('\n'), 'utf-8');
+writePreservingEol(resolve(__dirname, 'tokens.css'), cssLines.join('\n'));
 
 // 2. 生成 tailwind.preset.ts（严格遵循 04_设计规格_见微.md §2.6 映射规则）
 const colors = {};
@@ -193,5 +203,5 @@ ${formatSection(zIndex, '        ')}
 export default preset;
 `;
 
-writeFileSync(resolve(__dirname, 'tailwind.preset.ts'), tsContent, 'utf-8');
+writePreservingEol(resolve(__dirname, 'tailwind.preset.ts'), tsContent);
 console.log('Generated tokens.css and tailwind.preset.ts');

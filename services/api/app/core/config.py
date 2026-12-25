@@ -54,8 +54,15 @@ class Settings(BaseSettings):
 
     @property
     def resolved_database_url(self) -> str:
-        """返回生效的数据库连接字符串。"""
+        """返回生效的数据库连接字符串；相对 SQLite 路径统一锚定至项目根目录。"""
         if self.database_url:
+            if self.database_url.startswith("sqlite:///") and not self.database_url.endswith(
+                ":memory:"
+            ):
+                raw_path = self.database_url.removeprefix("sqlite:///")
+                if raw_path and not raw_path.startswith("/") and not Path(raw_path).is_absolute():
+                    anchored = (_DEFAULT_ROOT / raw_path).resolve().as_posix()
+                    return f"sqlite:///{anchored}"
             return self.database_url
         db_path = (self.resolved_data_dir / "app.db").as_posix()
         return f"sqlite:///{db_path}"

@@ -116,7 +116,7 @@ export function EvalCasePane({
             {evalCase.cluster_label}
           </span>
           <Link
-            href={`/conversations/${encodeURIComponent(evalCase.source_conversation_id)}?cluster=${encodeURIComponent(evalCase.cluster_id ?? '')}&from=evals`}
+            href={`/conversations/${encodeURIComponent(evalCase.source_conversation_id)}?job_id=${encodeURIComponent(evalCase.job_id)}&cluster_id=${encodeURIComponent(evalCase.cluster_id ?? '')}&from=evals`}
             className="inline-flex items-center gap-1 font-mono text-xs text-accent hover:text-accent-hover"
           >
             <span>来源 {evalCase.source_id}</span>
@@ -392,7 +392,7 @@ export function EvalCasePane({
                 >
                   <span className="text-ink">{dup.input}</span>
                   <Link
-                    href={`/conversations/${encodeURIComponent(dup.source_conversation_id)}?cluster=${encodeURIComponent(evalCase.cluster_id ?? '')}&from=evals`}
+                    href={`/conversations/${encodeURIComponent(dup.source_conversation_id)}?job_id=${encodeURIComponent(evalCase.job_id)}&cluster_id=${encodeURIComponent(evalCase.cluster_id ?? '')}&from=evals`}
                     className="font-mono text-accent hover:underline"
                   >
                     {dup.source_id}

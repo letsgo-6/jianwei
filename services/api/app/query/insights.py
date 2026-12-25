@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.core.metrics import compute_dsat_rate, compute_failure_rate
-from app.models.dataset import Dataset, RedactionStat
+from app.models.dataset import Conversation, Dataset, RedactionStat
 from app.models.job import Job, Label, LabelTask
 from app.privacy.settings_service import get_redaction_rules
 from app.query.clusters import effective_tree_fast_stats
@@ -293,14 +293,33 @@ def get_job_overview(db: Session, job_id: str) -> JobOverviewResponse:
     )
 
     all_l1 = [ch for l2 in tree.level2 for ch in l2.children] + list(tree.other_bucket.children)
-    if all_l1:
-        # 剔除 exclude 后以有效簇汇总 dsat 与不满信号（保证 overlay exclude 后同步）
+    if tree.excluded_cluster_ids and all_l1:
+        # 存在人工 exclude 叠加层时，KPI 分子分母统一从有效簇集合汇总，保持与 scoring.py 口径一致
+        active_convs = tree.total_conversations
+        total_labeled = active_convs
+        succ_cnt = sum(round(c.success_rate * c.size) for c in all_l1)
+        partial_cnt = sum(round(c.partial_rate * c.size) for c in all_l1)
+        unknown_cnt = sum(round(c.unknown_rate * c.size) for c in all_l1)
+        failed_cnt = max(0, active_convs - succ_cnt - partial_cnt - unknown_cnt)
+        dsat_weighted = sum(c.dsat_rate * c.size for c in all_l1)
+        dsat_rate = round(dsat_weighted / active_convs, 6) if active_convs > 0 else 0.0
+    elif all_l1:
         active_convs = tree.total_conversations
         dsat_weighted = sum(c.dsat_rate * c.size for c in all_l1)
         dsat_rate = round(dsat_weighted / active_convs, 6) if active_convs > 0 else 0.0
     else:
         active_convs = total_labeled
         dsat_rate = 0.0
+
+    # 真实入库会话数（修复 CSV tabular 模式把消息行数误报为会话总数，以及采样模式口径误差）
+    actual_conversations = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Conversation)
+            .where(Conversation.dataset_id == job.dataset_id)
+        )
+        or 0
+    )
 
     kpis = OverviewKpis(
         total_conversations=total_labeled,
@@ -378,7 +397,7 @@ def get_job_overview(db: Session, job_id: str) -> JobOverviewResponse:
     )
 
     totals = OverviewTotals(
-        conversations=dataset.row_total - dataset.row_skipped if dataset else total_labeled,
+        conversations=actual_conversations if actual_conversations > 0 else total_labeled,
         effective_conversations=total_labeled - unknown_cnt,
         labeled=total_labeled,
         failed_tasks=failed_tasks,

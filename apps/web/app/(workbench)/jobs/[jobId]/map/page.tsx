@@ -13,12 +13,15 @@ import {
   type JobMapResponse,
   type MapClusterCard,
 } from '@/lib/api/insights';
+import { useJobProgressContext } from '@/lib/hooks/use-job-progress';
 
 function MapContent() {
   const params = useParams<{ jobId: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
   const jobId = params?.jobId ?? '';
+  const { job } = useJobProgressContext(jobId);
+  const isDemo = Boolean(job?.is_demo || jobId === 'demo');
   const signalFilter = searchParams.get('signal');
 
   const [data, setData] = useState<JobMapResponse | null>(null);
@@ -185,25 +188,29 @@ function MapContent() {
             ) : null}
           </div>
 
-          <div className="flex items-center gap-3">
-            {selectedIds.length > 0 ? (
-              <span className="text-xs text-ink-muted tabular-nums">
-                已选 {selectedIds.length} 簇（首个为合并目标）
-              </span>
-            ) : null}
-            <button
-              type="button"
-              disabled={selectedIds.length < 2 || actionBusy}
-              onClick={() => void handleMergeSelected()}
-              className={`inline-flex h-9 items-center rounded-sm border px-4 text-sm font-medium transition-colors ${
-                selectedIds.length < 2 || actionBusy
-                  ? 'border-line bg-surface-sunken text-ink-disabled'
-                  : 'border-line-strong bg-surface text-ink hover:bg-surface-hover'
-              }`}
-            >
-              合并选中
-            </button>
-          </div>
+          {!isDemo ? (
+            <div className="flex items-center gap-3">
+              {selectedIds.length > 0 ? (
+                <span className="text-xs text-ink-muted tabular-nums">
+                  已选 {selectedIds.length} 簇（首个为合并目标）
+                </span>
+              ) : null}
+              <button
+                type="button"
+                disabled={selectedIds.length < 2 || actionBusy}
+                onClick={() => void handleMergeSelected()}
+                className={`inline-flex h-9 items-center rounded-sm border px-4 text-sm font-medium transition-colors ${
+                  selectedIds.length < 2 || actionBusy
+                    ? 'border-line bg-surface-sunken text-ink-disabled'
+                    : 'border-line-strong bg-surface text-ink hover:bg-surface-hover'
+                }`}
+              >
+                合并选中
+              </button>
+            </div>
+          ) : (
+            <span className="text-xs text-ink-muted">示例报告 · 只读</span>
+          )}
         </div>
 
         {/* 视觉焦点：确定性模板 20px 衬线导语 */}
@@ -309,13 +316,15 @@ function MapContent() {
                       </Link>
                     )}
 
-                    <input
-                      type="checkbox"
-                      aria-label={`选择合并 ${card.label}`}
-                      checked={selected}
-                      onChange={() => toggleSelect(card.id)}
-                      className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
-                    />
+                    {!isDemo ? (
+                      <input
+                        type="checkbox"
+                        aria-label={`选择合并 ${card.label}`}
+                        checked={selected}
+                        onChange={() => toggleSelect(card.id)}
+                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                      />
+                    ) : null}
                   </div>
 
                   {card.description ? (
@@ -350,32 +359,36 @@ function MapContent() {
                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs">
-                  <div className="flex items-center gap-3 text-ink-muted">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenamingId(card.id);
-                        setRenameDraft(card.label);
-                      }}
-                      className="hover:text-ink hover:underline"
-                    >
-                      重命名
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleSelect(card.id)}
-                      className="hover:text-ink hover:underline"
-                    >
-                      {selected ? '取消选中' : '选中合并'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleExclude(card)}
-                      className="hover:text-danger hover:underline"
-                    >
-                      排除
-                    </button>
-                  </div>
+                  {!isDemo ? (
+                    <div className="flex items-center gap-3 text-ink-muted">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingId(card.id);
+                          setRenameDraft(card.label);
+                        }}
+                        className="hover:text-ink hover:underline"
+                      >
+                        重命名
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleSelect(card.id)}
+                        className="hover:text-ink hover:underline"
+                      >
+                        {selected ? '取消选中' : '选中合并'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleExclude(card)}
+                        className="hover:text-danger hover:underline"
+                      >
+                        排除
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-ink-muted">示例报告不支持此操作</span>
+                  )}
 
                   <Link
                     href={`/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(card.id)}`}

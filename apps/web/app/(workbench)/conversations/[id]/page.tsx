@@ -28,7 +28,7 @@ function ConversationDetailContent() {
 
   const conversationId = params?.id ?? '';
   const jobId = searchParams.get('job_id');
-  const clusterId = searchParams.get('cluster_id');
+  const clusterId = searchParams.get('cluster_id') ?? searchParams.get('cluster');
 
   const [data, setData] = useState<ConversationDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);

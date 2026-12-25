@@ -148,7 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div className="absolute bottom-12 left-2 z-popover w-64 rounded-md border border-line bg-surface p-4 shadow-popover">
                 <p className="text-sm font-medium text-ink">见微 · 对话分析工作台</p>
                 <p className="mt-1.5 text-xs text-ink-muted">
-                  当前已交付批次：B0 工程骨架、B1 日志导入与字段映射。支持 JSON / JSONL / CSV（最大 200MB）。
+                  支持 JSON / JSONL / CSV（最大 200MB）导入脱敏、7 阶段自动分析与聚类下钻、机会排序卡片（Markdown 导出）以及键盘流回归评测集（JSONL / promptfoo.yaml 导出）。
                 </p>
                 <button
                   type="button"

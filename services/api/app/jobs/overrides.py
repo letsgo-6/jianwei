@@ -11,6 +11,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.jobs.guards import ensure_job_writable
 from app.models.analysis import ClusterOverride, ClusterStat
 from app.models.job import Job
 from app.query.clusters import compute_effective_state
@@ -31,6 +32,7 @@ def apply_cluster_override(
             status_code=404,
             details={"job_id": job_id},
         )
+    ensure_job_writable(job)
 
     pre_state = compute_effective_state(db, job_id, include_excluded=True)
     all_valid_clusters = pre_state.valid_l1_ids | pre_state.valid_l2_ids

@@ -243,7 +243,7 @@ async def seed_demo_data(
         for idx, opp in enumerate(opps):
             if idx < min(2, len(opps)):
                 decide_opportunity(
-                    db, opp.id, OpportunityDecisionRequest(status="adopted")
+                    db, opp.id, OpportunityDecisionRequest(status="adopted"), allow_demo=True
                 )
             elif len(opps) >= 3 and idx == len(opps) - 1:
                 decide_opportunity(
@@ -253,6 +253,7 @@ async def seed_demo_data(
                         status="ignored",
                         ignore_reason="排期延后至下季度统一改造",
                     ),
+                    allow_demo=True,
                 )
 
         prim_evals = list(
@@ -285,6 +286,7 @@ async def seed_demo_data(
                             ),
                             review_ms=1450,
                         ),
+                        allow_demo=True,
                     )
                 elif idx == reject_idx:
                     patch_eval_case(
@@ -295,12 +297,14 @@ async def seed_demo_data(
                             reject_reason="问题过于宽泛，缺乏可测焦点",
                             review_ms=1100,
                         ),
+                        allow_demo=True,
                     )
                 elif idx < confirm_cutoff:
                     patch_eval_case(
                         db,
                         ev.id,
                         EvalCasePatchRequest(status="confirmed", review_ms=980),
+                        allow_demo=True,
                     )
 
         cl_cnt = len(
