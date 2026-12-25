@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from app.core.errors import AppError
@@ -124,3 +124,27 @@ def assert_no_unredacted_pii(
             status_code=500,
             details={"matched_rules": sorted(hits.keys())},
         )
+
+
+@dataclass(slots=True)
+class _ConnectivityProbeTurn:
+    role: str
+    content: str
+    turn: int
+    redacted_at: datetime | None
+
+
+def build_connectivity_probe_text() -> str:
+    """经唯一脱敏出口构造 LLM 连通性自检文本。"""
+    prepared = prepare_for_llm(
+        [
+            _ConnectivityProbeTurn(
+                role="user",
+                content="连通性自检，请仅回复 OK",
+                turn=1,
+                redacted_at=datetime.now(UTC),
+            )
+        ],
+        conversation_id="llm_conn_probe",
+    )
+    return prepared.text

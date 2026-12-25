@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
-from app.ingest.mapping import MessageTransformer, ParsedConversation
+from app.ingest.mapping import IngestStats, MessageTransformer, ParsedConversation
 from app.models.dataset import Conversation, Dataset, Message, RedactionStat
 
 
@@ -84,6 +84,7 @@ def bulk_commit_conversations(
     sample_mode: str,
     sample_size: int | None,
     message_transformer: MessageTransformer | None = None,
+    stats: IngestStats | None = None,
     batch_size: int = 1000,
 ) -> tuple[int, int]:
     """每 1,000 条批量 INSERT conversations 与 messages；支持重提交幂等覆盖。"""
@@ -143,9 +144,9 @@ def bulk_commit_conversations(
         if msg_batch:
             db.execute(insert(Message), msg_batch)
 
-    dataset.row_total = row_total
-    dataset.row_skipped = row_skipped
-    dataset.skip_reasons = skip_reasons
+    dataset.row_total = stats.row_total if stats is not None else row_total
+    dataset.row_skipped = stats.row_skipped if stats is not None else row_skipped
+    dataset.skip_reasons = stats.skip_reasons if stats is not None else skip_reasons
     dataset.sample_mode = sample_mode
     dataset.sample_size = sample_size
     db.add(dataset)

@@ -87,3 +87,72 @@ export async function validateCustomRegex(
     body: JSON.stringify(payload),
   });
 }
+
+export interface LLMEnvStatusResponse {
+  has_api_key: boolean;
+  api_key_masked: string;
+  llm_base_url: string;
+  env_file: string;
+}
+
+export interface LLMEnvUpdateRequest {
+  api_key?: string;
+  clear_api_key?: boolean;
+  llm_base_url?: string;
+}
+
+export async function getLLMEnvStatus(): Promise<LLMEnvStatusResponse> {
+  return apiFetch<LLMEnvStatusResponse>('/settings/env');
+}
+
+export async function updateLLMEnv(payload: LLMEnvUpdateRequest): Promise<LLMEnvStatusResponse> {
+  return apiFetch<LLMEnvStatusResponse>('/settings/env', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function clearLLMApiKey(): Promise<LLMEnvStatusResponse> {
+  return apiFetch<LLMEnvStatusResponse>('/settings/env/api-key', {
+    method: 'DELETE',
+  });
+}
+
+export interface LLMModelProbeResult {
+  role_labels: string[];
+  model: string;
+  ok: boolean;
+  latency_ms: number;
+  reply_preview: string;
+  error: string | null;
+}
+
+export interface LLMConnectionTestRequest {
+  provider: 'mock' | 'openai_compatible';
+  base_url: string;
+  api_key?: string;
+  cheap: string;
+  strong: string;
+  judge: string;
+}
+
+export interface LLMConnectionTestResponse {
+  ok: boolean;
+  provider: 'mock' | 'openai_compatible';
+  resolved_base_url: string;
+  used_saved_key: boolean;
+  latency_ms: number;
+  results: LLMModelProbeResult[];
+  message: string;
+}
+
+export async function testLLMConnection(
+  payload: LLMConnectionTestRequest,
+): Promise<LLMConnectionTestResponse> {
+  return apiFetch<LLMConnectionTestResponse>('/settings/llm/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

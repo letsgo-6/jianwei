@@ -1,5 +1,6 @@
 """LLM 统一网关（唯一网络请求出口，实现四档结构化输出降级、缓存、成本审计与脱敏检查）。"""
 
+import asyncio
 import json
 import threading
 import time
@@ -11,12 +12,15 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.llm.cache import LLMCache, make_cache_key
 from app.llm.cost import calculate_cost
 from app.llm.interfaces import (
     LLMMessage,
     LLMProvider,
+    ProviderRateLimitError,
     ProviderResponse,
+    ProviderTransientError,
     StructuredOutputError,
     StructuredResult,
     TextResult,
@@ -26,8 +30,14 @@ from app.llm.providers.mock import MockLLMProvider
 from app.llm.providers.openai_compatible import OpenAICompatibleProvider
 from app.llm.retry import AdaptiveConcurrency, TokenBucketRateLimiter, run_with_retry
 from app.models.job import LLMCall
-from app.privacy.boundary import assert_no_unredacted_pii
-from app.schemas.privacy import ModelPricing, ModelRoutingConfig
+from app.privacy.boundary import assert_no_unredacted_pii, build_connectivity_probe_text
+from app.schemas.privacy import (
+    LLMConnectionTestRequest,
+    LLMConnectionTestResponse,
+    LLMModelProbeResult,
+    ModelPricing,
+    ModelRoutingConfig,
+)
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -449,3 +459,179 @@ class LLMGateway:
         with self.session_factory() as db:
             db.add(LLMCall(**record))
             db.commit()
+
+
+def _sanitize_probe_error(msg: str, secret: str) -> str:
+    """脱敏探测错误信息中的密钥明文并限制长度。"""
+    cleaned = msg.replace("\r", " ").replace("\n", " ").strip()
+    if secret:
+        cleaned = cleaned.replace(secret, "[密钥]")
+    return cleaned[:240]
+
+
+def _is_local_endpoint(base_url: str) -> bool:
+    low = base_url.lower()
+    return any(
+        host in low
+        for host in ("localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal")
+    )
+
+
+async def probe_llm_connection(payload: LLMConnectionTestRequest) -> LLMConnectionTestResponse:
+    """并发探测 cheap/strong/judge 去重模型连通性（经唯一脱敏出口与 LLMGateway）。"""
+    settings = get_settings()
+    resolved_base_url = payload.base_url.strip() or settings.llm_base_url.strip()
+    draft_key = (payload.api_key or "").strip()
+    saved_key = settings.llm_api_key.strip()
+    effective_key = draft_key or saved_key
+    used_saved_key = (not bool(draft_key)) and bool(saved_key)
+
+    slots: list[tuple[str, str, str]] = [
+        ("cheap", "打标 (cheap)", payload.cheap.strip()),
+        ("strong", "归纳 (strong)", payload.strong.strip()),
+        ("judge", "裁判 (judge)", payload.judge.strip()),
+    ]
+    if any(not model_name for _, _, model_name in slots):
+        return LLMConnectionTestResponse(
+            ok=False,
+            provider=payload.provider,
+            resolved_base_url=resolved_base_url,
+            used_saved_key=used_saved_key,
+            message="请完整填写 cheap / strong / judge 模型名称",
+        )
+
+    if payload.provider == "openai_compatible":
+        if not resolved_base_url:
+            return LLMConnectionTestResponse(
+                ok=False,
+                provider="openai_compatible",
+                resolved_base_url="",
+                used_saved_key=used_saved_key,
+                message="未填写接口 Base URL（且 .env 中 LLM_BASE_URL 为空）",
+            )
+        if not _is_local_endpoint(resolved_base_url) and not effective_key:
+            return LLMConnectionTestResponse(
+                ok=False,
+                provider="openai_compatible",
+                resolved_base_url=resolved_base_url,
+                used_saved_key=False,
+                message="未检测到 API Key，请先在密钥框输入或保存到 .env",
+            )
+
+    grouped: dict[str, tuple[str, list[str]]] = {}
+    for role_key, role_label, model_name in slots:
+        if model_name not in grouped:
+            grouped[model_name] = (role_key, [role_label])
+        else:
+            grouped[model_name][1].append(role_label)
+
+    probe_text = build_connectivity_probe_text()
+
+    async def _probe_one(
+        model_name: str,
+        first_role: str,
+        role_labels: list[str],
+    ) -> LLMModelProbeResult:
+        provider: LLMProvider
+        if payload.provider == "openai_compatible":
+            provider = OpenAICompatibleProvider(
+                base_url=resolved_base_url,
+                api_key=effective_key,
+                timeout_sec=12.0,
+            )
+        else:
+            provider = MockLLMProvider()
+
+        gw = LLMGateway(
+            provider=provider,
+            routing=ModelRoutingConfig(
+                provider=payload.provider,
+                cheap=model_name,
+                strong=model_name,
+                judge=model_name,
+                base_url=resolved_base_url,
+            ),
+            cache=LLMCache(None),
+            session_factory=None,
+            retry_delays=(),
+        )
+        t_one = time.perf_counter()
+        try:
+            res = await gw.complete_text(
+                task="conn_probe",
+                messages=[LLMMessage(role="user", content=probe_text)],
+                model_role=first_role,
+                temperature=0.0,
+            )
+            elapsed_ms = int((time.perf_counter() - t_one) * 1000)
+            preview = res.text.replace("\r", " ").replace("\n", " ").strip()[:40]
+            return LLMModelProbeResult(
+                role_labels=role_labels,
+                model=model_name,
+                ok=True,
+                latency_ms=elapsed_ms,
+                reply_preview=preview or "OK",
+            )
+        except AppError as exc:
+            elapsed_ms = int((time.perf_counter() - t_one) * 1000)
+            body = str((exc.details or {}).get("body") or "").strip()
+            raw_err = f"{exc.message}：{body[:120]}" if body else exc.message
+            return LLMModelProbeResult(
+                role_labels=role_labels,
+                model=model_name,
+                ok=False,
+                latency_ms=elapsed_ms,
+                error=_sanitize_probe_error(raw_err, effective_key),
+            )
+        except (ProviderRateLimitError, ProviderTransientError) as exc:
+            elapsed_ms = int((time.perf_counter() - t_one) * 1000)
+            return LLMModelProbeResult(
+                role_labels=role_labels,
+                model=model_name,
+                ok=False,
+                latency_ms=elapsed_ms,
+                error=_sanitize_probe_error(str(exc), effective_key),
+            )
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - t_one) * 1000)
+            return LLMModelProbeResult(
+                role_labels=role_labels,
+                model=model_name,
+                ok=False,
+                latency_ms=elapsed_ms,
+                error=_sanitize_probe_error(f"调用异常：{exc}", effective_key),
+            )
+
+    t0 = time.perf_counter()
+    results = list(
+        await asyncio.gather(
+            *(
+                _probe_one(model_name, first_role, role_labels)
+                for model_name, (first_role, role_labels) in grouped.items()
+            )
+        )
+    )
+    total_ms = int((time.perf_counter() - t0) * 1000)
+    ok_count = sum(1 for r in results if r.ok)
+    all_ok = ok_count == len(results)
+
+    if all_ok:
+        message = f"连接测试通过（共验证 {len(results)} 个模型）"
+    elif ok_count > 0:
+        message = (
+            f"部分模型未通过（{ok_count}/{len(results)} 连通），"
+            "请检查失败模型名是否与当前接口网关匹配"
+        )
+    else:
+        first_err = next((r.error for r in results if r.error), "连接测试失败")
+        message = first_err
+
+    return LLMConnectionTestResponse(
+        ok=all_ok,
+        provider=payload.provider,
+        resolved_base_url=resolved_base_url,
+        used_saved_key=used_saved_key,
+        latency_ms=total_ms,
+        results=results,
+        message=message,
+    )

@@ -387,7 +387,11 @@ def get_job_overview(db: Session, job_id: str) -> JobOverviewResponse:
     redaction_rules.sort(key=lambda r: (-r.hit_count, r.rule_id))
 
     data_quality = OverviewDataQuality(
-        row_total=dataset.row_total if dataset else total_labeled,
+        row_total=(
+            dataset.row_total
+            if (dataset and dataset.row_total > 0)
+            else (actual_conversations or total_labeled)
+        ),
         row_skipped=dataset.row_skipped if dataset else 0,
         skip_reasons=dict(dataset.skip_reasons or {}) if dataset else {},
         invalid_label_count=failed_tasks,

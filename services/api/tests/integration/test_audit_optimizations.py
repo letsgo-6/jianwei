@@ -492,3 +492,246 @@ async def test_recover_heals_orphan_succeeded_label_tasks(tmp_path: Path) -> Non
         assert cnt == 3
     eng.dispose()
     _ = uuid.uuid4()
+
+
+def test_visual_llm_env_save_mask_and_clear(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证可视化 .env 密钥接口：保存热生效、仅回显掩码、拦截换行注入与一键清除。"""
+    env_file = tmp_path / ".env"
+    env_file.write_text("# 保留注释\nLOG_LEVEL=INFO\nLLM_API_KEY=\n", encoding="utf-8")
+    monkeypatch.setenv("JIANWEI_ENV_FILE", str(env_file))
+    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    get_settings.cache_clear()
+
+    try:
+        app = create_app(enable_runner=False)
+        with TestClient(app) as client:
+            r0 = client.get("/api/settings/env")
+            assert r0.status_code == 200
+            assert r0.json()["has_api_key"] is False
+            assert r0.json()["api_key_masked"] == ""
+
+            # 保存密钥后响应仅含掩码，绝不泄露明文
+            r1 = client.put(
+                "/api/settings/env",
+                json={"api_key": "sk-live-abcdef1234567890", "llm_base_url": "https://api.example.com/v1"},
+            )
+            assert r1.status_code == 200
+            body = r1.json()
+            assert body["has_api_key"] is True
+            assert body["api_key_masked"] == "sk-l••••••••7890"
+            assert body["llm_base_url"] == "https://api.example.com/v1"
+            assert "abcdef123456" not in r1.text
+
+            content = env_file.read_text(encoding="utf-8")
+            assert "# 保留注释" in content
+            assert "LOG_LEVEL=INFO" in content
+            assert "LLM_API_KEY=sk-live-abcdef1234567890" in content
+            assert "LLM_BASE_URL=https://api.example.com/v1" in content
+            assert get_settings().llm_api_key == "sk-live-abcdef1234567890"
+
+            # 拦截换行符注入
+            r_bad = client.put("/api/settings/env", json={"api_key": "sk-bad\nFOO=bar"})
+            assert r_bad.status_code == 400
+
+            # 一键清除密钥
+            r2 = client.delete("/api/settings/env/api-key")
+            assert r2.status_code == 200
+            assert r2.json()["has_api_key"] is False
+            assert r2.json()["api_key_masked"] == ""
+            assert "LLM_API_KEY=\n" in env_file.read_text(encoding="utf-8")
+            assert get_settings().llm_api_key == ""
+    finally:
+        get_settings.cache_clear()
+
+
+def test_llm_connection_probe_mock_and_openai_compatible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证测试连接：Mock 去重探测、缺参拦截、自动复用 .env 密钥与逐模型诊断脱敏。"""
+    from app.core.errors import AppError
+    from app.llm.interfaces import ProviderResponse, TokenUsage
+    from app.llm.providers.openai_compatible import OpenAICompatibleProvider
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("LLM_API_KEY=\nLLM_BASE_URL=\n", encoding="utf-8")
+    monkeypatch.setenv("JIANWEI_ENV_FILE", str(env_file))
+    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    get_settings.cache_clear()
+
+    try:
+        app = create_app(enable_runner=False)
+        with TestClient(app) as client:
+            # 1. Mock 模式下按唯一模型名去重返回 2 条结果
+            r_mock = client.post(
+                "/api/settings/llm/test",
+                json={
+                    "provider": "mock",
+                    "cheap": "deepseek-chat",
+                    "strong": "qwen-plus",
+                    "judge": "qwen-plus",
+                },
+            )
+            assert r_mock.status_code == 200
+            mock_body = r_mock.json()
+            assert mock_body["ok"] is True
+            assert len(mock_body["results"]) == 2
+            assert {r["model"] for r in mock_body["results"]} == {"deepseek-chat", "qwen-plus"}
+
+            # 2. openai_compatible 缺 Base URL / 远程缺 Key
+            r_no_url = client.post(
+                "/api/settings/llm/test",
+                json={"provider": "openai_compatible", "base_url": ""},
+            )
+            assert r_no_url.status_code == 200
+            assert r_no_url.json()["ok"] is False
+
+            r_no_key = client.post(
+                "/api/settings/llm/test",
+                json={
+                    "provider": "openai_compatible",
+                    "base_url": "https://api.example.com/v1",
+                },
+            )
+            assert r_no_key.status_code == 200
+            assert r_no_key.json()["ok"] is False
+
+            # 3. 保存密钥后不传 api_key 自动复用 .env 密钥，并精准区分单模型成功/失败且不泄密
+            secret = "sk-secret-probe-99998888"
+            assert (
+                client.put("/api/settings/env", json={"api_key": secret}).status_code == 200
+            )
+
+            seen_keys: list[str] = []
+
+            async def _fake_generate(self, *, model: str, **_kwargs):
+                seen_keys.append(self.api_key)
+                if model == "deepseek-chat":
+                    return ProviderResponse(
+                        text="OK",
+                        usage=TokenUsage(tokens_in=5, tokens_out=1),
+                        model=model,
+                    )
+                raise AppError(
+                    code="E_LLM_UPSTREAM",
+                    message="上游模型调用被拒绝：HTTP 400",
+                    status_code=502,
+                    details={"body": f"Model Not Exist key={secret}"},
+                )
+
+            monkeypatch.setattr(OpenAICompatibleProvider, "generate", _fake_generate)
+
+            r_mixed = client.post(
+                "/api/settings/llm/test",
+                json={
+                    "provider": "openai_compatible",
+                    "base_url": "https://api.deepseek.com/v1",
+                    "cheap": "deepseek-chat",
+                    "strong": "qwen-plus",
+                    "judge": "qwen-plus",
+                },
+            )
+            assert r_mixed.status_code == 200
+            mixed = r_mixed.json()
+            assert mixed["ok"] is False
+            assert mixed["used_saved_key"] is True
+            assert secret not in r_mixed.text
+            assert seen_keys == [secret, secret]
+
+            by_model = {r["model"]: r for r in mixed["results"]}
+            assert by_model["deepseek-chat"]["ok"] is True
+            assert by_model["qwen-plus"]["ok"] is False
+            assert "[密钥]" in (by_model["qwen-plus"]["error"] or "")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_full_commit_persists_nonzero_row_total_and_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回归验证：full 流式入库后 datasets.row_total/row_skipped 必须回填真实消费值。"""
+    import json
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.deps import get_db
+    from app.core.db import Base, create_db_engine
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_url = f"sqlite:///{(data_dir / 'row_total_fix.db').as_posix()}"
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    get_settings.cache_clear()
+
+    eng = create_db_engine(db_url)
+    Base.metadata.create_all(bind=eng)
+    sf = sessionmaker(bind=eng, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    def _override_db():
+        db = sf()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    try:
+        app = create_app(enable_runner=False)
+        app.dependency_overrides[get_db] = _override_db
+        content = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "conversation_id": "ok_1",
+                        "messages": [{"role": "user", "content": "退款多久到账？"}],
+                    },
+                    ensure_ascii=False,
+                ),
+                "{bad json line",
+                json.dumps(
+                    {
+                        "conversation_id": "ok_2",
+                        "messages": [{"role": "user", "content": "如何修改收货地址？"}],
+                    },
+                    ensure_ascii=False,
+                ),
+            ]
+        ).encode("utf-8")
+
+        with TestClient(app) as client:
+            up = client.post(
+                "/api/datasets",
+                files={"file": ("row_total_sample.jsonl", content, "application/jsonl")},
+            )
+            assert up.status_code == 201
+            ds_id = up.json()["dataset_id"]
+
+            sug = client.get(f"/api/datasets/{ds_id}/mapping/suggest").json()
+            assert (
+                client.post(
+                    f"/api/datasets/{ds_id}/mapping",
+                    json={"mapping": sug["mapping"]},
+                ).status_code
+                == 200
+            )
+            commit = client.post(
+                f"/api/datasets/{ds_id}/commit",
+                json={"sample_mode": "full"},
+            )
+            assert commit.status_code == 200
+            assert commit.json()["row_total"] == 3
+            assert commit.json()["row_skipped"] == 1
+
+            listed = client.get("/api/datasets").json()["items"]
+            item = next(x for x in listed if x["id"] == ds_id)
+            assert item["row_total"] == 3
+            assert item["row_skipped"] == 1
+    finally:
+        eng.dispose()
+        get_settings.cache_clear()

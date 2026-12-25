@@ -162,3 +162,54 @@ class AppSettingsPayload(BaseModel):
     default_budget_cap: float = Field(default=60.0, gt=0)
     clustering: ClusteringConfig = Field(default_factory=ClusteringConfig)
     scoring: ScoringSettings = Field(default_factory=ScoringSettings)
+
+
+class LLMEnvStatusResponse(BaseModel):
+    """GET/PUT/DELETE /api/settings/env 脱敏状态响应（绝不返回明文密钥）。"""
+
+    has_api_key: bool = False
+    api_key_masked: str = ""
+    llm_base_url: str = ""
+    env_file: str = ".env"
+
+
+class LLMEnvUpdateRequest(BaseModel):
+    """PUT /api/settings/env 可视化更新本地 .env 请求体。"""
+
+    api_key: str | None = None
+    clear_api_key: bool = False
+    llm_base_url: str | None = None
+
+
+class LLMModelProbeResult(BaseModel):
+    """单个去重模型的连通性探测结果。"""
+
+    role_labels: list[str] = Field(default_factory=list)
+    model: str
+    ok: bool
+    latency_ms: int = 0
+    reply_preview: str = ""
+    error: str | None = None
+
+
+class LLMConnectionTestRequest(BaseModel):
+    """POST /api/settings/llm/test 连通性测试请求体（支持直接测草稿参数）。"""
+
+    provider: Literal["mock", "openai_compatible"] = "openai_compatible"
+    base_url: str = ""
+    api_key: str | None = None
+    cheap: str = "deepseek-chat"
+    strong: str = "qwen-plus"
+    judge: str = "qwen-plus"
+
+
+class LLMConnectionTestResponse(BaseModel):
+    """POST /api/settings/llm/test 连通性测试汇总响应。"""
+
+    ok: bool
+    provider: Literal["mock", "openai_compatible"]
+    resolved_base_url: str = ""
+    used_saved_key: bool = False
+    latency_ms: int = 0
+    results: list[LLMModelProbeResult] = Field(default_factory=list)
+    message: str = ""

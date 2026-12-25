@@ -1,15 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Trash2 } from 'lucide-react';
 import { EmptyBlock } from '@/components/primitives/empty-block';
 import type { RedactionRuleConfig } from '@/lib/api/datasets';
 import {
+  clearLLMApiKey,
+  getLLMEnvStatus,
   getSettings,
+  testLLMConnection,
+  updateLLMEnv,
   updateSettings,
   validateCustomRegex,
   type AppSettingsPayload,
   type ClusteringConfig,
+  type LLMConnectionTestResponse,
+  type LLMEnvStatusResponse,
   type ModelPricing,
   type ModelRoutingConfig,
   type ScoringSettings,
@@ -40,6 +46,76 @@ const DEFAULT_PRICING: Record<string, ModelPricing> = {
   'qwen-plus': { in_per_1m: 4.0, out_per_1m: 12.0 },
   mock: { in_per_1m: 2.0, out_per_1m: 8.0 },
 };
+
+interface ProviderPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  cheap: string;
+  strong: string;
+  judge: string;
+  pricing: Record<string, ModelPricing>;
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    cheap: 'deepseek-chat',
+    strong: 'deepseek-chat',
+    judge: 'deepseek-chat',
+    pricing: { 'deepseek-chat': { in_per_1m: 2.0, out_per_1m: 8.0 } },
+  },
+  {
+    id: 'dashscope',
+    label: '阿里云百炼 Qwen',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    cheap: 'qwen-turbo',
+    strong: 'qwen-plus',
+    judge: 'qwen-plus',
+    pricing: {
+      'qwen-turbo': { in_per_1m: 0.3, out_per_1m: 0.6 },
+      'qwen-plus': { in_per_1m: 0.8, out_per_1m: 2.0 },
+    },
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    cheap: 'gpt-4o-mini',
+    strong: 'gpt-4o',
+    judge: 'gpt-4o',
+    pricing: {
+      'gpt-4o-mini': { in_per_1m: 1.1, out_per_1m: 4.4 },
+      'gpt-4o': { in_per_1m: 18.0, out_per_1m: 72.0 },
+    },
+  },
+  {
+    id: 'siliconflow',
+    label: '硅基流动',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    cheap: 'Qwen/Qwen2.5-7B-Instruct',
+    strong: 'deepseek-ai/DeepSeek-V3',
+    judge: 'deepseek-ai/DeepSeek-V3',
+    pricing: {
+      'Qwen/Qwen2.5-7B-Instruct': { in_per_1m: 0.0, out_per_1m: 0.0 },
+      'deepseek-ai/DeepSeek-V3': { in_per_1m: 2.0, out_per_1m: 8.0 },
+    },
+  },
+  {
+    id: 'ollama',
+    label: '本地 Ollama',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    cheap: 'qwen2.5:7b',
+    strong: 'qwen2.5:14b',
+    judge: 'qwen2.5:14b',
+    pricing: {
+      'qwen2.5:7b': { in_per_1m: 0.0, out_per_1m: 0.0 },
+      'qwen2.5:14b': { in_per_1m: 0.0, out_per_1m: 0.0 },
+    },
+  },
+];
 
 const DEFAULT_CLUSTERING: ClusteringConfig = {
   embedding_provider: 'auto',
@@ -84,6 +160,17 @@ export default function SettingsPage() {
   const [scoring, setScoring] = useState<ScoringSettings>(DEFAULT_SCORING);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryWeight, setNewCategoryWeight] = useState('3.0');
+  const [envStatus, setEnvStatus] = useState<LLMEnvStatusResponse>({
+    has_api_key: false,
+    api_key_masked: '',
+    llm_base_url: '',
+    env_file: '.env',
+  });
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [envSaving, setEnvSaving] = useState(false);
+  const [connTesting, setConnTesting] = useState(false);
+  const [connResult, setConnResult] = useState<LLMConnectionTestResponse | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -110,13 +197,14 @@ export default function SettingsPage() {
     setLoading(true);
     setErrorBanner(null);
     try {
-      const data = await getSettings();
+      const [data, env] = await Promise.all([getSettings(), getLLMEnvStatus()]);
       setRules(data.redaction_rules);
       setModelRouting(data.model_routing ?? DEFAULT_ROUTING);
       setPricing(data.pricing ?? DEFAULT_PRICING);
       setDefaultBudgetCap(data.default_budget_cap ?? 60);
       setClustering(data.clustering ?? DEFAULT_CLUSTERING);
       setScoring(data.scoring ?? DEFAULT_SCORING);
+      setEnvStatus(env);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : '没能加载设置项');
     } finally {
@@ -165,6 +253,120 @@ export default function SettingsPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveApiKey = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) return;
+    setEnvSaving(true);
+    setErrorBanner(null);
+    setSavedMsg(null);
+    try {
+      const updated = await updateLLMEnv({ api_key: trimmed });
+      setEnvStatus(updated);
+      setApiKeyInput('');
+      setShowApiKey(false);
+      setSavedMsg('密钥已写入本地 .env 并即时生效。');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : '保存密钥失败');
+    } finally {
+      setEnvSaving(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    setErrorBanner(null);
+    setSavedMsg(null);
+    if (!envStatus.has_api_key) {
+      setApiKeyInput('');
+      setShowApiKey(false);
+      return;
+    }
+    setEnvSaving(true);
+    try {
+      const updated = await clearLLMApiKey();
+      setEnvStatus(updated);
+      setApiKeyInput('');
+      setShowApiKey(false);
+      setSavedMsg('已清除本地 .env 中的 LLM_API_KEY。');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : '清除密钥失败');
+    } finally {
+      setEnvSaving(false);
+    }
+  };
+
+  const handleApplyPreset = (preset: ProviderPreset) => {
+    setModelRouting((prev) => ({
+      ...prev,
+      provider: 'openai_compatible',
+      base_url: preset.baseUrl,
+      cheap: preset.cheap,
+      strong: preset.strong,
+      judge: preset.judge,
+    }));
+    setPricing((prev) => {
+      const next = { ...prev };
+      for (const [modelKey, price] of Object.entries(preset.pricing)) {
+        if (!next[modelKey]) {
+          next[modelKey] = price;
+        }
+      }
+      return next;
+    });
+    setConnResult(null);
+    setErrorBanner(null);
+    setSavedMsg(`已填入 ${preset.label} 预设（点击「测试连接」验证后再保存）。`);
+  };
+
+  const handleTestConnection = async () => {
+    setConnTesting(true);
+    setConnResult(null);
+    setErrorBanner(null);
+    try {
+      const res = await testLLMConnection({
+        provider: modelRouting.provider,
+        base_url: modelRouting.base_url.trim(),
+        api_key: apiKeyInput.trim() || undefined,
+        cheap: modelRouting.cheap.trim(),
+        strong: modelRouting.strong.trim(),
+        judge: modelRouting.judge.trim(),
+      });
+      setConnResult(res);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : '测试连接请求失败');
+    } finally {
+      setConnTesting(false);
+    }
+  };
+
+  const handleSaveModelSection = async () => {
+    setErrorBanner(null);
+    setSavedMsg(null);
+    const trimmedKey = apiKeyInput.trim();
+    let keySaved = false;
+    if (trimmedKey) {
+      setEnvSaving(true);
+      try {
+        const updatedEnv = await updateLLMEnv({ api_key: trimmedKey });
+        setEnvStatus(updatedEnv);
+        setApiKeyInput('');
+        setShowApiKey(false);
+        keySaved = true;
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : '保存密钥失败');
+        setEnvSaving(false);
+        return;
+      } finally {
+        setEnvSaving(false);
+      }
+    }
+    await persistFullSettings(
+      { model_routing: modelRouting, pricing, default_budget_cap: defaultBudgetCap },
+      keySaved
+        ? '模型映射、价目预设、默认预算与 .env 密钥已保存并即时生效。'
+        : '模型映射与默认预算已保存。',
+    );
   };
 
   const handleSaveRules = async (nextRules: RedactionRuleConfig[]) => {
@@ -335,9 +537,10 @@ export default function SettingsPage() {
                           type="radio"
                           name="llm-provider"
                           checked={modelRouting.provider === 'mock'}
-                          onChange={() =>
-                            setModelRouting((prev) => ({ ...prev, provider: 'mock' }))
-                          }
+                          onChange={() => {
+                            setModelRouting((prev) => ({ ...prev, provider: 'mock' }));
+                            setConnResult(null);
+                          }}
                         />
                         <span>Mock 离线演示（零费用、确定性回归）</span>
                       </label>
@@ -346,15 +549,108 @@ export default function SettingsPage() {
                           type="radio"
                           name="llm-provider"
                           checked={modelRouting.provider === 'openai_compatible'}
-                          onChange={() =>
+                          onChange={() => {
                             setModelRouting((prev) => ({
                               ...prev,
                               provider: 'openai_compatible',
-                            }))
-                          }
+                            }));
+                            setConnResult(null);
+                          }}
                         />
                         <span>OpenAI 兼容接口（需配置 LLM_API_KEY）</span>
                       </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-medium text-ink">快捷服务商预设</div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      一键填入同源 Base URL 与模型名，避免不同厂家的模型名混填导致调用失败
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {PROVIDER_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleApplyPreset(preset)}
+                          className="inline-flex h-8 items-center rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink transition-colors duration-fast hover:bg-surface-hover"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-sm border border-line bg-surface-sunken/60 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-medium text-ink">
+                          环境变量密钥（.env · LLM_API_KEY）
+                        </div>
+                        <p className="mt-1 text-xs text-ink-muted">
+                          直接写入项目根目录 {envStatus.env_file} 并即时热生效，前端仅回显掩码
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center rounded-sm border px-2 py-0.5 font-mono text-xs ${
+                          envStatus.has_api_key
+                            ? 'border-line bg-success-wash text-success'
+                            : 'border-line bg-surface text-ink-muted'
+                        }`}
+                      >
+                        {envStatus.has_api_key
+                          ? `已配置 · ${envStatus.api_key_masked}`
+                          : '未配置密钥'}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <div className="relative min-w-[260px] flex-1">
+                        <input
+                          type={showApiKey ? 'text' : 'password'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-label="LLM_API_KEY 密钥输入框"
+                          placeholder={
+                            envStatus.has_api_key
+                              ? `已配置（${envStatus.api_key_masked}），输入新密钥可覆盖`
+                              : '粘贴 API Key（如 sk-...）'
+                          }
+                          value={apiKeyInput}
+                          onChange={(e) => {
+                            setApiKeyInput(e.target.value);
+                            setConnResult(null);
+                          }}
+                          className="h-9 w-full rounded-sm border border-line-strong bg-surface pl-2.5 pr-9 font-mono text-sm text-ink"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowApiKey((prev) => !prev)}
+                          aria-label={showApiKey ? '隐藏密钥' : '显示密钥'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink"
+                        >
+                          {showApiKey ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={envSaving || !apiKeyInput.trim()}
+                        onClick={() => void handleSaveApiKey()}
+                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {envSaving ? '处理中...' : '保存密钥'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={envSaving || (!envStatus.has_api_key && !apiKeyInput.trim())}
+                        onClick={() => void handleClearApiKey()}
+                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-danger transition-colors duration-fast hover:border-danger hover:bg-danger-wash disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        清除密钥
+                      </button>
                     </div>
                   </div>
 
@@ -364,9 +660,10 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={modelRouting.cheap}
-                        onChange={(e) =>
-                          setModelRouting((prev) => ({ ...prev, cheap: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setModelRouting((prev) => ({ ...prev, cheap: e.target.value }));
+                          setConnResult(null);
+                        }}
                         className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 font-mono text-sm text-ink"
                       />
                     </label>
@@ -375,9 +672,10 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={modelRouting.strong}
-                        onChange={(e) =>
-                          setModelRouting((prev) => ({ ...prev, strong: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setModelRouting((prev) => ({ ...prev, strong: e.target.value }));
+                          setConnResult(null);
+                        }}
                         className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 font-mono text-sm text-ink"
                       />
                     </label>
@@ -386,9 +684,10 @@ export default function SettingsPage() {
                       <input
                         type="text"
                         value={modelRouting.judge}
-                        onChange={(e) =>
-                          setModelRouting((prev) => ({ ...prev, judge: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          setModelRouting((prev) => ({ ...prev, judge: e.target.value }));
+                          setConnResult(null);
+                        }}
                         className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 font-mono text-sm text-ink"
                       />
                     </label>
@@ -399,11 +698,16 @@ export default function SettingsPage() {
                       接口 Base URL（可选，留空读取环境变量 LLM_BASE_URL）
                       <input
                         type="text"
-                        placeholder="https://api.deepseek.com/v1"
-                        value={modelRouting.base_url}
-                        onChange={(e) =>
-                          setModelRouting((prev) => ({ ...prev, base_url: e.target.value }))
+                        placeholder={
+                          envStatus.llm_base_url
+                            ? `留空默认使用 .env：${envStatus.llm_base_url}`
+                            : 'https://api.deepseek.com/v1'
                         }
+                        value={modelRouting.base_url}
+                        onChange={(e) => {
+                          setModelRouting((prev) => ({ ...prev, base_url: e.target.value }));
+                          setConnResult(null);
+                        }}
                         className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 font-mono text-sm text-ink"
                       />
                     </label>
@@ -444,21 +748,89 @@ export default function SettingsPage() {
                     </label>
                   </div>
 
-                  <div className="pt-2">
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() =>
-                        void persistFullSettings(
-                          { model_routing: modelRouting, default_budget_cap: defaultBudgetCap },
-                          '模型映射与默认预算已保存。',
-                        )
-                      }
-                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover"
+                      disabled={saving || envSaving || connTesting}
+                      onClick={() => void handleSaveModelSection()}
+                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {saving ? '保存中...' : '保存模型配置'}
+                      {saving || envSaving ? '保存中...' : '保存模型配置'}
                     </button>
+                    <button
+                      type="button"
+                      disabled={connTesting || saving || envSaving}
+                      onClick={() => void handleTestConnection()}
+                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface-sunken px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {connTesting ? '测试连接中...' : '测试连接'}
+                    </button>
+                    <span className="text-xs text-ink-muted">
+                      直接校验当前表单草稿（密钥留空时自动使用已保存的 .env 密钥）
+                    </span>
                   </div>
+
+                  {connResult ? (
+                    <div
+                      role="status"
+                      className={`rounded-sm border p-4 ${
+                        connResult.ok
+                          ? 'border-line bg-success-wash'
+                          : 'border-danger bg-danger-wash'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span
+                          className={`font-medium ${
+                            connResult.ok ? 'text-success' : 'text-danger'
+                          }`}
+                        >
+                          {connResult.message}
+                        </span>
+                        <span className="font-mono text-xs text-ink-muted tabular-nums">
+                          {connResult.resolved_base_url || connResult.provider}
+                          {connResult.used_saved_key ? ' · 已复用 .env 密钥' : ''} ·{' '}
+                          {connResult.latency_ms} ms
+                        </span>
+                      </div>
+                      {connResult.results.length > 0 ? (
+                        <ul className="mt-3 space-y-2 border-t border-line/70 pt-3">
+                          {connResult.results.map((item) => (
+                            <li
+                              key={item.model}
+                              className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 font-medium ${
+                                    item.ok
+                                      ? 'border-line bg-surface text-success'
+                                      : 'border-danger bg-surface text-danger'
+                                  }`}
+                                >
+                                  {item.ok ? '连通' : '失败'}
+                                </span>
+                                <span className="font-mono text-ink">{item.model}</span>
+                                <span className="text-ink-muted">
+                                  {item.role_labels.join(' · ')}
+                                </span>
+                              </div>
+                              <span className="font-mono text-ink-muted tabular-nums">
+                                {item.latency_ms} ms
+                                {item.ok
+                                  ? item.reply_preview
+                                    ? ` · 「${item.reply_preview}」`
+                                    : ''
+                                  : item.error
+                                    ? ` · ${item.error}`
+                                    : ''}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               )}
             </section>

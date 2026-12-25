@@ -23,6 +23,8 @@ from app.core.db import SessionLocal
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, trace_id_var
 from app.jobs.runner import JobRunner
+from app.llm.gateway import probe_llm_connection
+from app.privacy.settings_service import register_llm_probe_executor
 
 job_runner = JobRunner(session_factory=SessionLocal)
 
@@ -73,6 +75,7 @@ def create_app(*, enable_runner: bool = True) -> FastAPI:
         finally:
             trace_id_var.reset(token)
 
+    register_llm_probe_executor(probe_llm_connection)
     register_exception_handlers(application)
     application.include_router(health.router, prefix="/api")
     application.include_router(datasets.router, prefix="/api")

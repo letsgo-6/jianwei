@@ -399,6 +399,7 @@ def commit_dataset_conversations(
             sample_mode="random",
             sample_size=payload.sample_size,
             message_transformer=transformer,
+            stats=stats,
         )
     else:
         committed_convs, committed_msgs = bulk_commit_conversations(
@@ -411,6 +412,7 @@ def commit_dataset_conversations(
             sample_mode="full",
             sample_size=None,
             message_transformer=transformer,
+            stats=stats,
         )
 
     redaction_stats: list[RedactionRuleHit] = []
