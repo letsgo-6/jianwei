@@ -54,8 +54,22 @@ test.describe('见微端到端冒烟验证', () => {
     await expect(page).toHaveURL(/\/jobs\/demo\/overview/);
     await expect(page.getByText('示例 · 只读')).toBeVisible();
 
+    // 验证「全部表格视图」与「切换图表视图」切换零崩溃（回归 P0-1）
+    const overviewErrors: string[] = [];
+    page.on('pageerror', (err) => overviewErrors.push(err.message));
+    await page.getByRole('button', { name: '全部表格视图' }).click();
+    await expect(page.locator('table').first()).toBeVisible();
+    await page.getByRole('button', { name: '切换图表视图' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    expect(overviewErrors).toEqual([]);
+
     await page.getByRole('link', { name: '意图地图' }).click();
     await expect(page).toHaveURL(/\/jobs\/demo\/map/);
+    // 验证示例报告地图页只读护栏（回归 P0-2）
+    await expect(page.getByText('示例报告不支持此操作').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: '合并选中' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '重命名' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '排除' })).toHaveCount(0);
 
     // 下钻到任一具体意图簇详情页
     const clusterLink = page.locator('a[href*="/jobs/demo/clusters/"]').first();
@@ -140,6 +154,14 @@ test.describe('见微端到端冒烟验证', () => {
 
     await page.getByRole('button', { name: '采纳', exact: true }).first().click();
     await expect(page.locator('[data-status="adopted"]').first()).toBeVisible();
+
+    // 校验机会卡片原文证据链接携带 job_id 与 cluster_id（回归 P0-5）
+    const oppEvidenceHref = await page
+      .locator('a[href*="/conversations/"]')
+      .first()
+      .getAttribute('href');
+    expect(oppEvidenceHref).toContain('job_id=');
+    expect(oppEvidenceHref).toContain('cluster_id=');
   });
 
   test('Test 3：评测工作台键盘流（Enter/X/1/Ctrl+Z）与 JSONL/promptfoo 导出', async ({ page }) => {
