@@ -1,0 +1,35 @@
+# 见微（Jianwei）· AI 产品经理标准回归评测集（60 条）promptfoo 配置
+# 数据集：evalcases_ai_pm_standard_60.jsonl（6 大失败维度 × 10 条 = 60 条）
+# 使用方法：
+#   1. 设置模型密钥（例如 OPENAI_API_KEY）；
+#   2. 在本目录执行：
+#        npx promptfoo eval -c promptfoo.yaml
+#   3. 如需评测 DeepSeek / Qwen / 任意 OpenAI 兼容网关，可按下方注释替换 provider 配置。
+
+description: "见微 AI 产品经理标准回归评测集（60 条）"
+
+prompts:
+  - |
+    {{#if context}}前序用户问题：
+    {{#each context}}- {{this}}
+    {{/each}}
+    {{/if}}用户当前问题：{{input}}
+
+providers:
+  - id: openai:gpt-4o-mini
+    config:
+      temperature: 0.2
+  # OpenAI 兼容接口示例（如 DeepSeek / Qwen / 本地 vLLM）：
+  # - id: openai:chat:deepseek-chat
+  #   config:
+  #     apiBaseUrl: https://api.deepseek.com/v1
+  #     apiKeyEnvar: DEEPSEEK_API_KEY
+  #     temperature: 0.2
+
+defaultTest:
+  assert:
+    - type: llm-rubric
+      value: "{{rubric}}"
+
+tests:
+  - file://evalcases_ai_pm_standard_60.jsonl

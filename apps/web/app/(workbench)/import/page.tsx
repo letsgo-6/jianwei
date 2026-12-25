@@ -86,7 +86,7 @@ export default function ImportPage() {
   } | null>(null);
 
   // Step 4 成本预估与分析任务参数
-  const [promptVersion, setPromptVersion] = useState<string>('v0.3');
+  const [promptVersion, setPromptVersion] = useState<string>('v0.4');
   const [budgetCap, setBudgetCap] = useState<number>(60);
   const [estimate, setEstimate] = useState<JobEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
@@ -1035,7 +1035,8 @@ export default function ImportPage() {
                             onChange={(e) => setPromptVersion(e.target.value)}
                             className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 text-sm text-ink"
                           >
-                            <option value="v0.3">v0.3（推荐 · 对齐校准版）</option>
+                            <option value="v0.4">v0.4（推荐 · 强化拒答与边界校准）</option>
+                            <option value="v0.3">v0.3（对齐校准版）</option>
                             <option value="v0.2">v0.2（加严证据规则）</option>
                             <option value="v0.1">v0.1（初版）</option>
                           </select>

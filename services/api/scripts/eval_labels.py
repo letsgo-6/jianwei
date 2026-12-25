@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from app.llm.prompts.loader import load_prompt
 from app.llm.providers.mock import MockLLMProvider
 from app.llm.providers.openai_compatible import OpenAICompatibleProvider
 from app.models.eval import EvalRun
+from app.privacy.settings_service import get_model_routing, get_pricing
 from app.schemas.privacy import ModelRoutingConfig
 
 _DEFAULT_CALIBRATION_PATH = (
@@ -84,12 +86,19 @@ async def run_evaluation(
     prompt_tpl = load_prompt("label", prompt_version)
 
     settings = get_settings()
+    pricing = None
     if provider_name == "openai_compatible":
+        with SessionLocal() as db:
+            saved_routing = get_model_routing(db)
+            pricing = get_pricing(db)
+        resolved_base_url = saved_routing.base_url.strip() or settings.llm_base_url.strip()
         provider = OpenAICompatibleProvider(
-            base_url=settings.llm_base_url,
+            base_url=resolved_base_url,
             api_key=settings.llm_api_key,
         )
-        routing = ModelRoutingConfig(provider="openai_compatible")
+        routing = saved_routing.model_copy(
+            update={"provider": "openai_compatible", "base_url": resolved_base_url}
+        )
     else:
         provider = MockLLMProvider()
         routing = ModelRoutingConfig(provider="mock", cheap="mock")
@@ -97,6 +106,7 @@ async def run_evaluation(
     gateway = LLMGateway(
         provider=provider,
         routing=routing,
+        pricing=pricing,
         cache=LLMCache(None),
         session_factory=None,
         retry_delays=(0.05, 0.1),
@@ -110,11 +120,17 @@ async def run_evaluation(
     failure_total: dict[str, int] = {}
     evidence_valid_count = 0
     total_cost = 0.0
+    total_tokens_in = 0
+    total_tokens_out = 0
     now = datetime.now(UTC)
+    parsed_rows = [json.loads(line) for line in raw_lines]
+    sem = asyncio.Semaphore(16 if provider_name == "openai_compatible" else 32)
+    t0 = time.perf_counter()
 
-    for line in raw_lines:
-        row = json.loads(line)
-        cid = row["conversation_id"]
+    async def _eval_row(row: dict[str, object]) -> tuple[dict[str, object], object]:
+        cid = str(row["conversation_id"])
+        raw_msgs = row["messages"]
+        assert isinstance(raw_msgs, list)
         msgs = [
             _EvalMessage(
                 id=f"{cid}_m{m['turn']}",
@@ -123,18 +139,27 @@ async def run_evaluation(
                 turn=int(m["turn"]),
                 redacted_at=now,
             )
-            for m in row["messages"]
+            for m in raw_msgs
         ]
-        res = await label_single_conversation(
-            cid,
-            msgs,
-            llm=gateway,
-            prompt_template=prompt_tpl,
-            model_role="cheap",
-        )
-        total_cost += res.cost
+        async with sem:
+            res = await label_single_conversation(
+                cid,
+                msgs,
+                llm=gateway,
+                prompt_template=prompt_tpl,
+                model_role="cheap",
+            )
+        return row, res
 
-        true_domains.append(row["domain"])
+    eval_outputs = await asyncio.gather(*[_eval_row(row) for row in parsed_rows])
+    duration_sec = round(time.perf_counter() - t0, 2)
+
+    for row, res in eval_outputs:
+        total_cost += res.cost
+        total_tokens_in += res.usage.tokens_in
+        total_tokens_out += res.usage.tokens_out
+
+        true_domains.append(str(row["domain"]))
         pred_domains.append(res.parsed.domain)
 
         t_is_fail = row["outcome"] in ("失败", "部分成功")
@@ -142,7 +167,7 @@ async def run_evaluation(
         true_failed.append(t_is_fail)
         pred_failed.append(p_is_fail)
 
-        for ft in row.get("failure_types", []):
+        for ft in row.get("failure_types", []):  # type: ignore[union-attr]
             failure_total[ft] = failure_total.get(ft, 0) + 1
             if ft in res.parsed.failure_types:
                 failure_tp[ft] = failure_tp.get(ft, 0) + 1
@@ -182,21 +207,33 @@ async def run_evaluation(
             )
             db.commit()
 
+    macro_domain_f1 = (
+        round(sum(domain_f1.values()) / len(domain_f1), 4) if domain_f1 else 0.0
+    )
     return {
         "prompt_version": prompt_tpl.full_version,
         "model": model_name,
         "sample_size": n,
         "domain_accuracy": domain_acc,
+        "domain_f1": domain_f1,
+        "macro_domain_f1": macro_domain_f1,
         "kappa": kappa,
         "failure_recall": failure_recall,
         "evidence_valid_rate": evidence_valid_rate,
+        "duration_sec": duration_sec,
+        "tokens_in": total_tokens_in,
+        "tokens_out": total_tokens_out,
         "total_cost": round(total_cost, 6),
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="运行见微打标质量校准评测")
-    parser.add_argument("--prompt-version", default="v0.3", help="Prompt 版本（如 v0.1/v0.2/v0.3）")
+    parser.add_argument(
+        "--prompt-version",
+        default="v0.3",
+        help="Prompt 版本（如 v0.1/v0.2/v0.3/v0.4）",
+    )
     parser.add_argument(
         "--provider",
         default="mock",
