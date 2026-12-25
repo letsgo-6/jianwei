@@ -3,7 +3,7 @@
 import { BookmarkCheck, Download, RefreshCw, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { OpportunityCard } from '@/components/domain/opportunity-card';
 import { EmptyBlock } from '@/components/primitives/empty-block';
@@ -84,11 +84,12 @@ function OpportunitiesContent() {
   const [savingTeamPreset, setSavingTeamPreset] = useState(false);
   const [teamPresetMsg, setTeamPresetMsg] = useState<string | null>(null);
 
-  const hasExplicitUrlWeights =
+  const hasExplicitUrlWeightsRef = useRef(
     searchParams.has('w1') ||
-    searchParams.has('w2') ||
-    searchParams.has('w3') ||
-    searchParams.has('w4');
+      searchParams.has('w2') ||
+      searchParams.has('w3') ||
+      searchParams.has('w4'),
+  );
 
   const loadData = useCallback(async () => {
     if (!jobId) return;
@@ -103,7 +104,7 @@ function OpportunitiesContent() {
       if (settingsRes?.scoring?.profiles?.length) {
         setProfiles(settingsRes.scoring.profiles);
       }
-      if (!hasExplicitUrlWeights) {
+      if (!hasExplicitUrlWeightsRef.current) {
         setWeights(oppRes.weights);
       }
     } catch (err) {
@@ -111,30 +112,33 @@ function OpportunitiesContent() {
     } finally {
       setLoading(false);
     }
-  }, [hasExplicitUrlWeights, jobId]);
+  }, [jobId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  // 将滑块与筛选状态同步写入 URL（replaceState 仅更新浏览器地址栏，不触发任何网络请求）
+  // 将滑块与筛选状态防抖同步写入 URL（replaceState 仅更新浏览器地址栏，不触发任何网络请求）
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const next = new URLSearchParams(window.location.search);
-    next.set('w1', weights.w1.toFixed(1));
-    next.set('w2', weights.w2.toFixed(1));
-    next.set('w3', weights.w3.toFixed(1));
-    next.set('w4', weights.w4.toFixed(1));
-    if (statusFilter === 'all') {
-      next.delete('status');
-    } else {
-      next.set('status', statusFilter);
-    }
-    const qs = next.toString();
-    const targetUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
-    if (targetUrl !== `${window.location.pathname}${window.location.search}`) {
-      window.history.replaceState(null, '', targetUrl);
-    }
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(window.location.search);
+      next.set('w1', weights.w1.toFixed(1));
+      next.set('w2', weights.w2.toFixed(1));
+      next.set('w3', weights.w3.toFixed(1));
+      next.set('w4', weights.w4.toFixed(1));
+      if (statusFilter === 'all') {
+        next.delete('status');
+      } else {
+        next.set('status', statusFilter);
+      }
+      const qs = next.toString();
+      const targetUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+      if (targetUrl !== `${window.location.pathname}${window.location.search}`) {
+        window.history.replaceState(null, '', targetUrl);
+      }
+    }, 80);
+    return () => window.clearTimeout(timer);
   }, [weights, statusFilter]);
 
   const rankedItems = useMemo(() => {
@@ -214,38 +218,41 @@ function OpportunitiesContent() {
     }
   };
 
-  const handleDecide = async (
-    opportunityId: string,
-    status: OpportunityStatus,
-    ignoreReason?: string | null,
-  ) => {
-    setSubmittingId(opportunityId);
-    setActionError(null);
-    try {
-      const res = await decideOpportunity(opportunityId, {
-        status,
-        ignore_reason: ignoreReason ?? null,
-      });
-      setData((prev) => {
-        if (!prev) return prev;
-        const nextItems = prev.items.map((item) =>
-          item.id === opportunityId ? res.opportunity : item,
-        );
-        return {
-          ...prev,
-          items: nextItems,
-          adopted_count: res.adopted_count,
-          ignored_count: res.ignored_count,
-          pending_count: res.pending_count,
-          north_star_adoption_rate: res.north_star_adoption_rate,
-        };
-      });
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : '更新决策状态失败');
-    } finally {
-      setSubmittingId(null);
-    }
-  };
+  const handleDecide = useCallback(
+    async (
+      opportunityId: string,
+      status: OpportunityStatus,
+      ignoreReason?: string | null,
+    ) => {
+      setSubmittingId(opportunityId);
+      setActionError(null);
+      try {
+        const res = await decideOpportunity(opportunityId, {
+          status,
+          ignore_reason: ignoreReason ?? null,
+        });
+        setData((prev) => {
+          if (!prev) return prev;
+          const nextItems = prev.items.map((item) =>
+            item.id === opportunityId ? res.opportunity : item,
+          );
+          return {
+            ...prev,
+            items: nextItems,
+            adopted_count: res.adopted_count,
+            ignored_count: res.ignored_count,
+            pending_count: res.pending_count,
+            north_star_adoption_rate: res.north_star_adoption_rate,
+          };
+        });
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : '更新决策状态失败');
+      } finally {
+        setSubmittingId(null);
+      }
+    },
+    [],
+  );
 
   if (loading && !data) {
     return (

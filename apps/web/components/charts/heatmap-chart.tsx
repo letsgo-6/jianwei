@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as echarts from 'echarts';
+import echarts, { type ECElementEvent, type EChartsCoreOption } from './echarts-core';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
 import { computeHeatmapBins, type JobHeatmapResponse } from '@/lib/api/insights';
@@ -60,7 +60,7 @@ export function HeatmapChart({
     const handleError = () => setRenderError(true);
     chart.on('error', handleError);
 
-    const handleClick = (params: echarts.ECElementEvent) => {
+    const handleClick = (params: ECElementEvent) => {
       if (!Array.isArray(params.value)) return;
       const [xIdx, yIdx, val] = params.value as [number, number, number];
       const clusterId = heatmap.x_cluster_ids[xIdx];
@@ -87,7 +87,7 @@ export function HeatmapChart({
       })),
     ];
 
-    const option: echarts.EChartsOption = {
+    const option: EChartsCoreOption = {
       animation: true,
       animationDuration: 150,
       animationEasing: 'cubicOut',
@@ -172,16 +172,28 @@ export function HeatmapChart({
       setRenderError(true);
     }
 
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      chart.resize();
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!chart.isDisposed()) {
+          chart.resize();
+        }
+      });
     });
     observer.observe(containerRef.current);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       chart.off('click', handleClick);
       chart.off('error', handleError);
-      chart.dispose();
+      try {
+        if (!chart.isDisposed()) chart.dispose();
+      } catch {
+        // 忽略卸载竞态导致的销毁异常
+      }
     };
   }, [bins, cells, hasColumns, heatmap, jobId, renderError, router, showTable]);
 
@@ -245,7 +257,10 @@ export function HeatmapChart({
       }
     >
       {showTable || renderError ? (
-        <div className="overflow-x-auto rounded-sm border border-line bg-surface">
+        <div
+          key="heatmap-table-view"
+          className="overflow-x-auto rounded-sm border border-line bg-surface"
+        >
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="h-10 border-b border-line bg-surface-sunken text-xs font-medium text-ink-muted">
@@ -304,11 +319,13 @@ export function HeatmapChart({
           </table>
         </div>
       ) : (
-        <div
-          ref={containerRef}
-          className="h-[320px] w-full"
-          aria-label="失败分布热力图"
-        />
+        <div key="heatmap-chart-view" className="h-[320px] w-full">
+          <div
+            ref={containerRef}
+            className="h-[320px] w-full"
+            aria-label="失败分布热力图"
+          />
+        </div>
       )}
     </Figure>
   );

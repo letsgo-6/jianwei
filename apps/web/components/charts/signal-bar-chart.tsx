@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef } from 'react';
-import * as echarts from 'echarts';
+import echarts, { type ECElementEvent, type EChartsCoreOption } from './echarts-core';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
 import type { OverviewSignalItem } from '@/lib/api/insights';
@@ -25,7 +25,7 @@ export function SignalBarChart({ jobId, signals }: SignalBarChartProps) {
 
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
 
-    const handleClick = (params: echarts.ECElementEvent) => {
+    const handleClick = (params: ECElementEvent) => {
       const idx = params.dataIndex;
       const item = top5[idx];
       if (!item) return;
@@ -35,7 +35,7 @@ export function SignalBarChart({ jobId, signals }: SignalBarChartProps) {
     };
     chart.on('click', handleClick);
 
-    const option: echarts.EChartsOption = {
+    const option: EChartsCoreOption = {
       animation: true,
       animationDuration: 180,
       animationEasing: 'cubicOut',
@@ -65,7 +65,7 @@ export function SignalBarChart({ jobId, signals }: SignalBarChartProps) {
       xAxis: {
         type: 'value',
         show: false,
-        max: (val) => Math.max(1, Math.ceil(val.max * 1.18)),
+        max: (val: { max: number }) => Math.max(1, Math.ceil(val.max * 1.18)),
       },
       yAxis: {
         type: 'category',
@@ -105,15 +105,27 @@ export function SignalBarChart({ jobId, signals }: SignalBarChartProps) {
 
     chart.setOption(option);
 
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      chart.resize();
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!chart.isDisposed()) {
+          chart.resize();
+        }
+      });
     });
     observer.observe(containerRef.current);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       chart.off('click', handleClick);
-      chart.dispose();
+      try {
+        if (!chart.isDisposed()) chart.dispose();
+      } catch {
+        // 忽略卸载竞态导致的销毁异常
+      }
     };
   }, [hasData, jobId, router, top5]);
 

@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as echarts from 'echarts';
+import echarts, { type ECElementEvent, type ECharts, type EChartsCoreOption } from './echarts-core';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
 import {
@@ -145,7 +145,7 @@ export function TreemapChart({
 }: TreemapChartProps) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
   const zoomedRef = useRef(false);
   const [renderError, setRenderError] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -166,7 +166,7 @@ export function TreemapChart({
     };
     chart.on('error', handleError);
 
-    const handleClick = (params: echarts.ECElementEvent) => {
+    const handleClick = (params: ECElementEvent) => {
       const data = params.data as Partial<TreeDataItem> | undefined;
       if (!data?.clusterId) return;
       if (data.level === 2 && data.children && data.children.length > 0 && !zoomedRef.current) {
@@ -177,7 +177,7 @@ export function TreemapChart({
       router.push(`/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(data.clusterId)}`);
     };
 
-    const handleMouseOver = (params: echarts.ECElementEvent) => {
+    const handleMouseOver = (params: ECElementEvent) => {
       const data = params.data as Partial<TreeDataItem> | undefined;
       if (data?.binIndex != null) {
         onHighlightBin(data.binIndex);
@@ -192,7 +192,7 @@ export function TreemapChart({
     chart.on('mouseover', handleMouseOver);
     chart.on('mouseout', handleMouseOut);
 
-    const option: echarts.EChartsOption = {
+    const option: EChartsCoreOption = {
       animation: true,
       animationDuration: 180,
       animationEasing: 'cubicOut',
@@ -276,18 +276,30 @@ export function TreemapChart({
       setRenderError(true);
     }
 
+    let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
-      chart.resize();
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!chart.isDisposed()) {
+          chart.resize();
+        }
+      });
     });
     observer.observe(containerRef.current);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       chart.off('click', handleClick);
       chart.off('mouseover', handleMouseOver);
       chart.off('mouseout', handleMouseOut);
       chart.off('error', handleError);
-      chart.dispose();
+      try {
+        if (!chart.isDisposed()) chart.dispose();
+      } catch {
+        // 忽略卸载竞态导致的销毁异常
+      }
       chartRef.current = null;
     };
   }, [hasData, jobId, nodes, onHighlightBin, renderError, router, showTable]);
@@ -402,7 +414,10 @@ export function TreemapChart({
       ) : null}
 
       {showTable || renderError ? (
-        <div className="max-h-[420px] overflow-auto rounded-sm border border-line bg-surface">
+        <div
+          key="treemap-table-view"
+          className="max-h-[420px] overflow-auto rounded-sm border border-line bg-surface"
+        >
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="h-10 border-b border-line bg-surface-sunken text-sm font-medium text-ink-muted">
@@ -465,11 +480,13 @@ export function TreemapChart({
           </table>
         </div>
       ) : (
-        <div
-          ref={containerRef}
-          className="h-[420px] w-full"
-          aria-label="意图地图 Treemap"
-        />
+        <div key="treemap-chart-view" className="h-[420px] w-full">
+          <div
+            ref={containerRef}
+            className="h-[420px] w-full"
+            aria-label="意图地图 Treemap"
+          />
+        </div>
       )}
     </Figure>
   );

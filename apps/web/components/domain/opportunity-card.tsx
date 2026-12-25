@@ -2,7 +2,7 @@
 
 import { Check, Copy, Download, ExternalLink, RotateCcw, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, memo } from 'react';
 
 import { StatusBadge } from '@/components/primitives/status-badge';
 import { generateJobEvalCases } from '@/lib/api/evalcases';
@@ -38,7 +38,7 @@ interface OpportunityCardProps {
  * 机会排序单张需求卡片（遵循 04_设计规格_见微.md §5.4 与 §8.2）。
  * 正常态 / 已采纳态 / 已忽略态三种视觉状态，建议前强制带『建议 · 需人工判断』徽标（无冒号）。
  */
-export function OpportunityCard({
+export const OpportunityCard = memo(function OpportunityCard({
   opportunity,
   displayRank,
   displayScore,
@@ -232,7 +232,7 @@ export function OpportunityCard({
                 {opportunity.evidence_conversations.map((ev, idx) => (
                   <Link
                     key={ev.conversation_id}
-                    href={`/conversations/${encodeURIComponent(ev.conversation_id)}?cluster=${encodeURIComponent(opportunity.cluster_id)}&from=opportunities`}
+                    href={`/conversations/${encodeURIComponent(ev.conversation_id)}?job_id=${encodeURIComponent(opportunity.job_id)}&cluster_id=${encodeURIComponent(opportunity.cluster_id)}&from=opportunities`}
                     title={ev.task_summary || ev.source_id}
                     className="inline-flex items-center gap-1 rounded-xs border border-line bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-accent hover:border-accent-line hover:bg-accent-wash"
                   >
@@ -393,4 +393,4 @@ export function OpportunityCard({
       ) : null}
     </article>
   );
-}
+});
