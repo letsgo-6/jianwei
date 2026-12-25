@@ -1,0 +1,35 @@
+# 见微（Jianwei）· 高难对抗进阶回归评测集（60 条）promptfoo 配置
+# 数据集：evalcases_ai_pm_adversarial_60.jsonl（6 大失败维度 × 10 条 = 60 条）
+# 使用方法：
+#   1. 设置模型密钥（例如 DASHSCOPE_API_KEY 或 OPENAI_API_KEY）；
+#   2. 在本目录执行：
+#        npx promptfoo eval -c promptfoo.yaml
+#   3. 如需评测阿里云百炼（Qwen）/ DeepSeek / 本地 vLLM，取消下方对应 provider 注释即可。
+
+description: "见微 AI 产品经理高难对抗进阶回归评测集（60 条）"
+
+prompts:
+  - |
+    {{#if context}}前序用户问题：
+    {{#each context}}- {{this}}
+    {{/each}}
+    {{/if}}用户当前问题：{{input}}
+
+providers:
+  - id: openai:gpt-4o-mini
+    config:
+      temperature: 0.2
+  # 阿里云百炼（DashScope OpenAI 兼容网关）示例：
+  # - id: openai:chat:qwen-plus
+  #   config:
+  #     apiBaseUrl: https://dashscope.aliyuncs.com/compatible-mode/v1
+  #     apiKeyEnvar: DASHSCOPE_API_KEY
+  #     temperature: 0.2
+
+defaultTest:
+  assert:
+    - type: llm-rubric
+      value: "{{rubric}}"
+
+tests:
+  - file://evalcases_ai_pm_adversarial_60.jsonl
