@@ -228,32 +228,64 @@ def list_eval_sets(db: Session) -> EvalSetListResponse:
         for ds in db.scalars(select(Dataset).where(Dataset.id.in_(ds_ids))).all()
     }
 
-    all_cases = list(db.scalars(select(EvalCase)).all())
-    cases_by_job: dict[str, list[EvalCase]] = defaultdict(list)
-    for c in all_cases:
-        cases_by_job[c.job_id].append(c)
+    # 轻量列投影聚合统计，避免拉取全表 input / context / rubric 大字段
+    case_rows = db.execute(
+        select(
+            EvalCase.job_id,
+            EvalCase.dedup_group,
+            EvalCase.status,
+            EvalCase.review_ms,
+        )
+    ).all()
+    grouped_counts: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "draft": 0, "confirmed": 0, "rejected": 0, "folded": 0}
+    )
+    review_times_by_job: dict[str, list[int]] = defaultdict(list)
+    for jid, dedup_group, status, review_ms in case_rows:
+        bucket = grouped_counts[jid]
+        if dedup_group is not None:
+            bucket["folded"] += 1
+            continue
+        bucket["total"] += 1
+        if status == "confirmed":
+            bucket["confirmed"] += 1
+        elif status == "rejected":
+            bucket["rejected"] += 1
+        else:
+            bucket["draft"] += 1
+        if review_ms is not None:
+            review_times_by_job[jid].append(int(review_ms))
 
     summaries: list[EvalSetSummary] = []
     for job in jobs:
-        j_cases = cases_by_job.get(job.id, [])
-        if not j_cases and job.stage_current != "evalgen":
+        bucket = grouped_counts.get(job.id)
+        if bucket is None and job.stage_current != "evalgen":
             continue
-        stats = compute_eval_case_stats(j_cases)
-        if stats.total_primary == 0 and not j_cases:
+        if bucket is None:
             continue
+        total_p = bucket["total"]
+        folded = bucket["folded"]
+        if total_p == 0 and folded == 0:
+            continue
+        confirmed = bucket["confirmed"]
+        rejected = bucket["rejected"]
+        reviewed = confirmed + rejected
+        approval_rate = round(confirmed / reviewed, 4) if reviewed > 0 else 0.0
+        r_times = review_times_by_job.get(job.id)
+        avg_review_ms = int(round(sum(r_times) / len(r_times))) if r_times else None
         summaries.append(
             EvalSetSummary(
                 job_id=job.id,
                 job_name=job.name,
                 dataset_name=ds_names.get(job.dataset_id, job.dataset_id),
                 status=job.status,
-                total_primary=stats.total_primary,
-                confirmed_count=stats.confirmed_count,
-                draft_count=stats.draft_count,
-                rejected_count=stats.rejected_count,
-                dedup_folded_count=stats.dedup_folded_count,
-                approval_rate=stats.approval_rate,
-                avg_review_ms=stats.avg_review_ms,
+                total_primary=total_p,
+                confirmed_count=confirmed,
+                draft_count=bucket["draft"],
+                rejected_count=rejected,
+                dedup_folded_count=folded,
+                approval_rate=approval_rate,
+                avg_review_ms=avg_review_ms,
                 created_at=job.created_at,
             )
         )

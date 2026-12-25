@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.jobs.estimator import estimate_job_cost_and_duration, resolve_prompt_fingerprint
+from app.jobs.guards import ensure_job_writable
 from app.jobs.progress import progress_tracker
 from app.jobs.queue import enqueue_job
 from app.jobs.stages import PIPELINE_STAGES, STAGE_LABELS
@@ -207,15 +208,17 @@ async def create_and_start_job(db: Session, payload: JobCreateRequest) -> JobCre
 def list_all_jobs(db: Session) -> JobListResponse:
     """获取全部任务列表（按创建时间倒序）。"""
     rows = list(db.scalars(select(Job).order_by(Job.created_at.desc())).all())
-    ds_names = {
-        d.id: d.name
-        for d in db.scalars(select(Dataset)).all()
-    }
+    ds_names = {d.id: d.name for d in db.scalars(select(Dataset)).all()}
+    job_ids = [j.id for j in rows]
+    label_stages: dict[str, JobStage] = {}
+    if job_ids:
+        for st in db.scalars(
+            select(JobStage).where(JobStage.job_id.in_(job_ids), JobStage.stage_key == "label")
+        ).all():
+            label_stages[st.job_id] = st
     items: list[JobSummary] = []
     for job in rows:
-        label_stage = db.scalar(
-            select(JobStage).where(JobStage.job_id == job.id, JobStage.stage_key == "label")
-        )
+        label_stage = label_stages.get(job.id)
         items.append(
             JobSummary(
                 id=job.id,
@@ -294,6 +297,7 @@ async def resume_job(
 ) -> JobActionResponse:
     """从断点续跑（支持提高预算上限后继续）。"""
     job = _require_job(db, job_id)
+    ensure_job_writable(job)
     if job.status in ("succeeded", "running"):
         return JobActionResponse(job_id=job.id, status=job.status)
 
@@ -329,6 +333,7 @@ async def resume_job(
 def cancel_job(db: Session, job_id: str) -> JobActionResponse:
     """请求取消任务，已完成部分保留。"""
     job = _require_job(db, job_id)
+    ensure_job_writable(job)
     if job.status in ("succeeded", "canceled"):
         return JobActionResponse(job_id=job.id, status=job.status)
 

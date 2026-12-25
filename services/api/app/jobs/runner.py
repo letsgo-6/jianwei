@@ -8,7 +8,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, exists, func, insert, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.analysis.clustering import run_hdbscan_clustering
@@ -50,7 +51,7 @@ from app.llm.providers.openai_compatible import OpenAICompatibleProvider
 from app.llm.retry import AdaptiveConcurrency, TokenBucketRateLimiter
 from app.models.analysis import Cluster, ClusterMember, ClusterStat, Embedding, Opportunity
 from app.models.dataset import Conversation, Message, RedactionStat
-from app.models.job import Job, JobStage, Label, LabelTask
+from app.models.job import Job, JobStage, Label, LabelTask, LLMCall
 from app.privacy.settings_service import (
     get_clustering_config,
     get_model_routing,
@@ -145,14 +146,33 @@ class JobRunner:
         else:
             await self._queue.put(job_id)
 
+    def _reset_orphan_succeeded_tasks(self, db: Session, job_id: str | None = None) -> int:
+        """重置 status='succeeded' 但 labels 表缺失对应记录的孤儿任务（保障异常恢复一致性）。"""
+        label_exists = exists(
+            select(Label.id).where(
+                Label.job_id == LabelTask.job_id,
+                Label.conversation_id == LabelTask.conversation_id,
+            )
+        )
+        stmt = (
+            update(LabelTask)
+            .where(LabelTask.status == "succeeded", ~label_exists)
+            .values(status="pending", updated_at=datetime.now(UTC))
+        )
+        if job_id is not None:
+            stmt = stmt.where(LabelTask.job_id == job_id)
+        res = db.execute(stmt)
+        return int(res.rowcount or 0)
+
     def recover_interrupted_jobs(self) -> list[str]:
-        """进程重启后重置中断的 running 工作单元为 pending，并返回待续跑 job_id 列表。"""
+        """进程重启后重置中断的 running 与孤儿 succeeded 任务为 pending，并返回待续跑 job_id。"""
         with self.session_factory() as db:
             db.execute(
                 update(LabelTask)
                 .where(LabelTask.status == "running")
                 .values(status="pending", updated_at=datetime.now(UTC))
             )
+            self._reset_orphan_succeeded_tasks(db)
             db.execute(
                 update(Job)
                 .where(Job.status == "running")
@@ -397,6 +417,13 @@ class JobRunner:
             concurrency_limit = int(cfg.get("concurrency") or 16)
             budget_guard = BudgetGuard(job.budget_cap, initial_spent=job.cost_spent)
             gateway = self.gateway_factory(db, job)
+            # 启用网关审计缓冲（若有 session_factory），与 label/label_tasks 原子同事务批量落盘
+            use_buffered_audit = bool(getattr(gateway, "session_factory", None) is not None)
+            if use_buffered_audit and hasattr(gateway, "buffer_audit_calls"):
+                gateway.buffer_audit_calls = True
+
+            # 启动前自愈孤儿 succeeded 任务（labels 缺失则退回 pending）
+            self._reset_orphan_succeeded_tasks(db, job_id)
 
             # 为尚未生成 label_tasks 的会话批量补建 work units（幂等）
             all_conv_ids = list(
@@ -506,224 +533,241 @@ class JobRunner:
         invalid_evidence_count = 0
         t_stage_start = time.perf_counter()
         completed_this_run = 0
+        last_cancel_check = 0.0
+        cached_cancel = False
 
-        # 分批预加载消息，大幅降低 1 万条场景下的 SQLite 往返开销
-        chunk_size = 500
-        for chunk_start in range(0, len(pending_rows), chunk_size):
-            if stop_reason is not None:
-                break
-            chunk = pending_rows[chunk_start : chunk_start + chunk_size]
-            chunk_cids = [cid for _, cid in chunk]
-            msgs_by_conv: dict[str, list[Message]] = defaultdict(list)
+        # 零延迟事件循环微批队列（严格受 sem=concurrency_limit 约束，running 数永不超过并发上限）
+        claim_waiters: list[tuple[str, asyncio.Future[bool]]] = []
+        claim_flushing = False
+        done_waiters: list[tuple[dict[str, Any], asyncio.Future[None]]] = []
+        done_flushing = False
 
-            with self.session_factory() as db:
-                msgs = list(
-                    db.scalars(
-                        select(Message)
-                        .where(Message.conversation_id.in_(chunk_cids))
-                        .order_by(Message.conversation_id.asc(), Message.turn.asc())
-                    ).all()
-                )
-                for m in msgs:
-                    msgs_by_conv[m.conversation_id].append(m)
+        def _flush_buffered_audits(db: Session) -> None:
+            if use_buffered_audit and hasattr(gateway, "drain_buffered_calls"):
+                audits = gateway.drain_buffered_calls()
+                if audits:
+                    db.execute(insert(LLMCall), audits)
 
-            async def _process_unit(
-                task_id: str,
-                conv_id: str,
-                conv_messages: list[Message],
-            ) -> None:
-                nonlocal stop_reason, done_count, failed_count
-                nonlocal invalid_evidence_count, completed_this_run
-
-                async with sem:
-                    if stop_reason is not None:
-                        return
-
-                    # 原子抢占 unit，防止重复执行
+        async def _claim_unit(task_id: str) -> bool:
+            nonlocal stop_reason, claim_flushing, last_cancel_check, cached_cancel
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[bool] = loop.create_future()
+            claim_waiters.append((task_id, fut))
+            if not claim_flushing:
+                claim_flushing = True
+                await asyncio.sleep(0)
+                batch = claim_waiters[:]
+                claim_waiters.clear()
+                claim_flushing = False
+                try:
                     async with db_lock:
                         if stop_reason is not None:
-                            return
-                        with self.session_factory() as db:
-                            if db.scalar(select(Job.cancel_requested).where(Job.id == job_id)):
-                                stop_reason = "canceled"
-                                return
-                            res_claim = db.execute(
-                                update(LabelTask)
-                                .where(LabelTask.id == task_id, LabelTask.status == "pending")
-                                .values(
-                                    status="running",
-                                    attempts=LabelTask.attempts + 1,
-                                    updated_at=datetime.now(UTC),
-                                )
-                            )
-                            db.commit()
-                            if res_claim.rowcount == 0:
-                                return
-
-                    t_unit = time.perf_counter()
-                    try:
-                        label_res = await label_single_conversation(
-                            conv_id,
-                            conv_messages,
-                            llm=gateway,
-                            prompt_template=prompt_template,
-                            model_role="cheap",
-                            job_id=job_id,
-                        )
-                        unit_latency_ms = int((time.perf_counter() - t_unit) * 1000)
-
-                        async with db_lock:
+                            for _, f in batch:
+                                if not f.done():
+                                    f.set_result(False)
+                        else:
+                            now_mono = time.monotonic()
                             with self.session_factory() as db:
-                                existing_lbl = db.scalar(
-                                    select(Label.id).where(
-                                        Label.job_id == job_id,
-                                        Label.conversation_id == conv_id,
-                                    )
-                                )
-                                if existing_lbl is None:
-                                    db.add(
-                                        Label(
-                                            id=f"lbl_{uuid.uuid4().hex[:14]}",
-                                            job_id=job_id,
-                                            conversation_id=conv_id,
-                                            task_summary=label_res.parsed.task_summary,
-                                            domain=label_res.parsed.domain,
-                                            outcome=label_res.parsed.outcome,
-                                            failure_types=label_res.parsed.failure_types,
-                                            signals=label_res.parsed.signals,
-                                            evidence=label_res.parsed.evidence,
-                                            evidence_message_id=label_res.evidence_message_id,
-                                            evidence_start=label_res.evidence_start,
-                                            evidence_end=label_res.evidence_end,
-                                            confidence=label_res.parsed.confidence,
-                                            evidence_valid=label_res.evidence_valid,
-                                            prompt_version=prompt_template.full_version,
+                                if (now_mono - last_cancel_check) >= 0.25:
+                                    cached_cancel = bool(
+                                        db.scalar(
+                                            select(Job.cancel_requested).where(Job.id == job_id)
                                         )
                                     )
-
-                                db.execute(
-                                    update(LabelTask)
-                                    .where(LabelTask.id == task_id)
-                                    .values(
-                                        status="succeeded",
-                                        input_hash=label_res.input_hash,
-                                        raw_response=label_res.raw_response,
-                                        latency_ms=unit_latency_ms,
-                                        tokens_in=label_res.usage.tokens_in,
-                                        tokens_out=label_res.usage.tokens_out,
-                                        cost=label_res.cost,
-                                        error=None,
-                                        updated_at=datetime.now(UTC),
+                                    last_cancel_check = now_mono
+                                if cached_cancel:
+                                    stop_reason = "canceled"
+                                    for _, f in batch:
+                                        if not f.done():
+                                            f.set_result(False)
+                                else:
+                                    batch_ids = [tid for tid, _ in batch]
+                                    now_utc = datetime.now(UTC)
+                                    claimed_ids = set(
+                                        db.scalars(
+                                            select(LabelTask.id).where(
+                                                LabelTask.id.in_(batch_ids),
+                                                LabelTask.status == "pending",
+                                            )
+                                        ).all()
                                     )
+                                    if claimed_ids:
+                                        db.execute(
+                                            update(LabelTask)
+                                            .where(
+                                                LabelTask.id.in_(list(claimed_ids)),
+                                                LabelTask.status == "pending",
+                                            )
+                                            .values(
+                                                status="running",
+                                                attempts=LabelTask.attempts + 1,
+                                                updated_at=now_utc,
+                                            )
+                                        )
+                                        db.commit()
+                                    for tid, f in batch:
+                                        if not f.done():
+                                            f.set_result(tid in claimed_ids)
+                except Exception as exc:
+                    for _, f in batch:
+                        if not f.done():
+                            f.set_exception(exc)
+            return await fut
+
+        async def _commit_unit_result(item: dict[str, Any]) -> None:
+            nonlocal done_flushing, done_count, failed_count
+            nonlocal invalid_evidence_count, completed_this_run, stop_reason
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[None] = loop.create_future()
+            done_waiters.append((item, fut))
+            if not done_flushing:
+                done_flushing = True
+                await asyncio.sleep(0)
+                batch = done_waiters[:]
+                done_waiters.clear()
+                done_flushing = False
+                pending_logs: list[tuple[str, str]] = []
+                should_emit = False
+                try:
+                    async with db_lock:
+                        now_utc = datetime.now(UTC)
+                        label_rows: list[dict[str, Any]] = []
+                        task_updates: list[dict[str, Any]] = []
+                        for payload, _ in batch:
+                            kind = payload["kind"]
+                            if kind == "ok":
+                                lr = payload["label_res"]
+                                label_rows.append(
+                                    {
+                                        "id": f"lbl_{uuid.uuid4().hex[:14]}",
+                                        "job_id": job_id,
+                                        "conversation_id": payload["conv_id"],
+                                        "task_summary": lr.parsed.task_summary,
+                                        "domain": lr.parsed.domain,
+                                        "outcome": lr.parsed.outcome,
+                                        "failure_types": lr.parsed.failure_types,
+                                        "signals": lr.parsed.signals,
+                                        "evidence": lr.parsed.evidence,
+                                        "evidence_message_id": lr.evidence_message_id,
+                                        "evidence_start": lr.evidence_start,
+                                        "evidence_end": lr.evidence_end,
+                                        "confidence": lr.parsed.confidence,
+                                        "evidence_valid": lr.evidence_valid,
+                                        "prompt_version": prompt_template.full_version,
+                                        "created_at": now_utc,
+                                    }
                                 )
-                                b_check = budget_guard.add_cost(label_res.cost)
+                                task_updates.append(
+                                    {
+                                        "id": payload["task_id"],
+                                        "status": "succeeded",
+                                        "input_hash": lr.input_hash,
+                                        "raw_response": lr.raw_response,
+                                        "latency_ms": payload["latency_ms"],
+                                        "tokens_in": lr.usage.tokens_in,
+                                        "tokens_out": lr.usage.tokens_out,
+                                        "cost": lr.cost,
+                                        "error": None,
+                                        "updated_at": now_utc,
+                                    }
+                                )
+                                b_check = budget_guard.add_cost(lr.cost)
                                 done_count += 1
                                 completed_this_run += 1
-                                if not label_res.evidence_valid:
+                                if not lr.evidence_valid:
                                     invalid_evidence_count += 1
-
-                                db.execute(
-                                    update(JobStage)
-                                    .where(JobStage.job_id == job_id, JobStage.stage_key == "label")
-                                    .values(
-                                        done=done_count,
-                                        failed=failed_count,
-                                        cost_spent=budget_guard.spent,
+                                if b_check.warn_90:
+                                    pending_logs.append(
+                                        (
+                                            "warn",
+                                            f"成本已达预算上限 90%（¥{b_check.spent:.2f}"
+                                            f" / ¥{b_check.cap:.2f}）",
+                                        )
                                     )
-                                )
-                                db.execute(
-                                    update(Job)
-                                    .where(Job.id == job_id)
-                                    .values(cost_spent=budget_guard.spent)
-                                )
-                                db.commit()
-
-                            if b_check.warn_90:
-                                await progress_tracker.emit_log(
-                                    job_id,
-                                    level="warn",
-                                    message=(
-                                        f"成本已达预算上限 90%（¥{b_check.spent:.2f}"
-                                        f" / ¥{b_check.cap:.2f}）"
-                                    ),
-                                )
-                            if b_check.exceeded and stop_reason is None:
-                                stop_reason = "paused_budget"
-                                await progress_tracker.emit_log(
-                                    job_id,
-                                    level="warn",
-                                    message=(
-                                        f"已超出预算上限 ¥{b_check.cap:.2f}，"
-                                        "任务已自动暂停，提高预算后可继续"
-                                    ),
-                                )
-                    except StructuredOutputError as exc:
-                        unit_cost = float(exc.details.get("cost") or 0.0)
-                        async with db_lock:
-                            with self.session_factory() as db:
-                                db.execute(
-                                    update(LabelTask)
-                                    .where(LabelTask.id == task_id)
-                                    .values(
-                                        status="invalid",
-                                        raw_response=exc.raw_response,
-                                        error=exc.message,
-                                        cost=unit_cost,
-                                        updated_at=datetime.now(UTC),
+                                if b_check.exceeded and stop_reason is None:
+                                    stop_reason = "paused_budget"
+                                    pending_logs.append(
+                                        (
+                                            "warn",
+                                            f"已超出预算上限 ¥{b_check.cap:.2f}，"
+                                            "任务已自动暂停，提高预算后可继续",
+                                        )
                                     )
+                            elif kind == "invalid":
+                                exc = payload["exc"]
+                                unit_cost = float(exc.details.get("cost") or 0.0)
+                                task_updates.append(
+                                    {
+                                        "id": payload["task_id"],
+                                        "status": "invalid",
+                                        "raw_response": exc.raw_response,
+                                        "error": exc.message,
+                                        "cost": unit_cost,
+                                        "updated_at": now_utc,
+                                    }
                                 )
                                 b_check = budget_guard.add_cost(unit_cost)
                                 done_count += 1
                                 failed_count += 1
                                 completed_this_run += 1
-                                db.execute(
-                                    update(JobStage)
-                                    .where(JobStage.job_id == job_id, JobStage.stage_key == "label")
-                                    .values(
-                                        done=done_count,
-                                        failed=failed_count,
-                                        cost_spent=budget_guard.spent,
+                                pending_logs.append(
+                                    (
+                                        "warn",
+                                        f"会话 {payload['conv_id']} 结构化校验未通过，"
+                                        "已标记 invalid（不阻塞后续）",
                                     )
                                 )
-                                db.execute(
-                                    update(Job)
-                                    .where(Job.id == job_id)
-                                    .values(cost_spent=budget_guard.spent)
-                                )
-                                db.commit()
-                            await progress_tracker.emit_log(
-                                job_id,
-                                level="warn",
-                                message=(
-                                    f"会话 {conv_id} 结构化校验未通过，"
-                                    "已标记 invalid（不阻塞后续）"
-                                ),
-                            )
-                            if b_check.exceeded and stop_reason is None:
-                                stop_reason = "paused_budget"
-                    except Exception as exc:
-                        async with db_lock:
-                            with self.session_factory() as db:
-                                db.execute(
-                                    update(LabelTask)
-                                    .where(LabelTask.id == task_id)
-                                    .values(
-                                        status="failed",
-                                        error=str(exc)[:500],
-                                        updated_at=datetime.now(UTC),
-                                    )
+                                if b_check.exceeded and stop_reason is None:
+                                    stop_reason = "paused_budget"
+                            else:
+                                exc = payload["exc"]
+                                task_updates.append(
+                                    {
+                                        "id": payload["task_id"],
+                                        "status": "failed",
+                                        "error": str(exc)[:500],
+                                        "updated_at": now_utc,
+                                    }
                                 )
                                 done_count += 1
                                 failed_count += 1
                                 completed_this_run += 1
-                                db.execute(
-                                    update(JobStage)
-                                    .where(JobStage.job_id == job_id, JobStage.stage_key == "label")
-                                    .values(done=done_count, failed=failed_count)
-                                )
-                                db.commit()
 
-                    if done_count % emit_interval == 0 or done_count >= total_units:
+                            if done_count % emit_interval == 0 or done_count >= total_units:
+                                should_emit = True
+
+                        with self.session_factory() as db:
+                            if label_rows:
+                                stmt = sqlite_insert(Label).values(label_rows)
+                                stmt = stmt.on_conflict_do_nothing(
+                                    index_elements=["job_id", "conversation_id"]
+                                )
+                                db.execute(stmt)
+                            if task_updates:
+                                db.execute(update(LabelTask), task_updates)
+                            _flush_buffered_audits(db)
+                            db.execute(
+                                update(JobStage)
+                                .where(
+                                    JobStage.job_id == job_id,
+                                    JobStage.stage_key == "label",
+                                )
+                                .values(
+                                    done=done_count,
+                                    failed=failed_count,
+                                    cost_spent=budget_guard.spent,
+                                )
+                            )
+                            db.execute(
+                                update(Job)
+                                .where(Job.id == job_id)
+                                .values(cost_spent=budget_guard.spent)
+                            )
+                            db.commit()
+
+                    for lvl, msg in pending_logs:
+                        await progress_tracker.emit_log(job_id, level=lvl, message=msg)
+                    if should_emit:
                         elapsed = max(0.01, time.perf_counter() - t_stage_start)
                         remaining = max(0, total_units - done_count)
                         eta = (
@@ -745,10 +789,97 @@ class JobRunner:
                             spent=budget_guard.spent,
                             cap=budget_guard.budget_cap,
                         )
+                    for _, f in batch:
+                        if not f.done():
+                            f.set_result(None)
+                except Exception as exc:
+                    for _, f in batch:
+                        if not f.done():
+                            f.set_exception(exc)
+            await fut
 
-            await asyncio.gather(
-                *[_process_unit(tid, cid, msgs_by_conv.get(cid, [])) for tid, cid in chunk]
-            )
+        # 分批预加载消息，大幅降低 1 万条场景下的 SQLite 往返开销
+        chunk_size = 500
+        try:
+            for chunk_start in range(0, len(pending_rows), chunk_size):
+                if stop_reason is not None:
+                    break
+                chunk = pending_rows[chunk_start : chunk_start + chunk_size]
+                chunk_cids = [cid for _, cid in chunk]
+                msgs_by_conv: dict[str, list[Message]] = defaultdict(list)
+
+                with self.session_factory() as db:
+                    msgs = list(
+                        db.scalars(
+                            select(Message)
+                            .where(Message.conversation_id.in_(chunk_cids))
+                            .order_by(Message.conversation_id.asc(), Message.turn.asc())
+                        ).all()
+                    )
+                    for m in msgs:
+                        msgs_by_conv[m.conversation_id].append(m)
+
+                async def _process_unit(
+                    task_id: str,
+                    conv_id: str,
+                    conv_messages: list[Message],
+                ) -> None:
+                    async with sem:
+                        if stop_reason is not None:
+                            return
+                        claimed = await _claim_unit(task_id)
+                        if not claimed:
+                            return
+
+                        t_unit = time.perf_counter()
+                        try:
+                            label_res = await label_single_conversation(
+                                conv_id,
+                                conv_messages,
+                                llm=gateway,
+                                prompt_template=prompt_template,
+                                model_role="cheap",
+                                job_id=job_id,
+                            )
+                            unit_latency_ms = int((time.perf_counter() - t_unit) * 1000)
+                            await _commit_unit_result(
+                                {
+                                    "kind": "ok",
+                                    "task_id": task_id,
+                                    "conv_id": conv_id,
+                                    "label_res": label_res,
+                                    "latency_ms": unit_latency_ms,
+                                }
+                            )
+                        except StructuredOutputError as exc:
+                            await _commit_unit_result(
+                                {
+                                    "kind": "invalid",
+                                    "task_id": task_id,
+                                    "conv_id": conv_id,
+                                    "exc": exc,
+                                }
+                            )
+                        except Exception as exc:
+                            await _commit_unit_result(
+                                {
+                                    "kind": "error",
+                                    "task_id": task_id,
+                                    "conv_id": conv_id,
+                                    "exc": exc,
+                                }
+                            )
+
+                await asyncio.gather(
+                    *[_process_unit(tid, cid, msgs_by_conv.get(cid, [])) for tid, cid in chunk]
+                )
+        finally:
+            if use_buffered_audit and hasattr(gateway, "drain_buffered_calls"):
+                leftover = gateway.drain_buffered_calls()
+                if leftover:
+                    with self.session_factory() as db:
+                        db.execute(insert(LLMCall), leftover)
+                        db.commit()
 
         if invalid_evidence_count > 0:
             await progress_tracker.emit_log(

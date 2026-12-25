@@ -2,9 +2,12 @@
 
 import json
 import random
+import sqlite3
+import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from app.ingest.reader import SourceAdapter
@@ -14,6 +17,8 @@ from app.schemas.datasets import (
     PreviewConversation,
     PreviewMessage,
 )
+
+TABULAR_DISK_SPILL_BYTES = 20 * 1024 * 1024  # >20MB 乱序 CSV 自动落磁盘临时表归并排序
 
 _ROLE_MAP = {
     "user": "user",
@@ -245,6 +250,13 @@ def _iter_tabular(
     mapping: MappingConfig,
     stats: IngestStats,
 ) -> Iterator[ParsedConversation]:
+    file_path = getattr(adapter, "file_path", None)
+    if file_path is not None:
+        p = Path(file_path)
+        if p.is_file() and p.stat().st_size > TABULAR_DISK_SPILL_BYTES:
+            yield from _iter_tabular_disk_merge(adapter, mapping, stats)
+            return
+
     grouped: dict[str, list[tuple[int, int | None, ParsedMessage]]] = {}
     conv_order: list[str] = []
 
@@ -320,6 +332,192 @@ def _iter_tabular(
             meta={"line_no": entries[0][0]},
             messages=messages,
         )
+
+
+def _iter_tabular_disk_merge(
+    adapter: SourceAdapter,
+    mapping: MappingConfig,
+    stats: IngestStats,
+) -> Iterator[ParsedConversation]:
+    """超大（>20MB）扁平/乱序 CSV 磁盘临时 SQLite 归并排序（约 4MB 页缓存，用完即删）。"""
+    with tempfile.TemporaryDirectory(prefix="jianwei_csv_merge_") as tmp_dir:
+        tmp_db = Path(tmp_dir) / "merge.sqlite"
+        conn = sqlite3.connect(str(tmp_db))
+        try:
+            conn.execute("PRAGMA journal_mode=OFF;")
+            conn.execute("PRAGMA synchronous=OFF;")
+            conn.execute("PRAGMA temp_store=FILE;")
+            conn.execute("PRAGMA cache_size=-4000;")
+            conn.execute(
+                """
+                CREATE TABLE conv_seen (
+                    source_id TEXT PRIMARY KEY,
+                    first_seq INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE msg_rows (
+                    source_id TEXT NOT NULL,
+                    sort_turn INTEGER NOT NULL,
+                    line_no INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    ts_iso TEXT
+                )
+                """
+            )
+
+            seq = 0
+            seen_batch: list[tuple[str, int]] = []
+            msg_batch: list[tuple[str, int, int, str, str, str | None]] = []
+            flush_size = 2000
+
+            for rec in adapter.iter_records():
+                stats.row_total += 1
+                if rec.error or rec.data is None:
+                    stats.record_skip(rec.line_no, rec.error or "invalid_json", rec.raw_snippet)
+                    continue
+
+                row = rec.data
+                raw_content = row.get(mapping.content_field)
+                if raw_content is None or str(raw_content).strip() == "":
+                    stats.record_skip(rec.line_no, "missing_content", _safe_snippet(row))
+                    continue
+
+                conv_id_val = (
+                    row.get(mapping.conversation_id_field)
+                    if mapping.conversation_id_field
+                    else None
+                )
+                source_id = (
+                    str(conv_id_val).strip()
+                    if conv_id_val is not None and str(conv_id_val).strip()
+                    else f"row_{rec.line_no}"
+                )
+
+                turn_num: int | None = None
+                if mapping.turn_field and row.get(mapping.turn_field) not in (None, ""):
+                    try:
+                        turn_num = int(row[mapping.turn_field])
+                    except (TypeError, ValueError):
+                        turn_num = None
+
+                msg_ts = (
+                    parse_timestamp(row.get(mapping.timestamp_field))
+                    if mapping.timestamp_field
+                    else None
+                )
+                role = normalize_role(row.get(mapping.role_field), mapping.role_aliases)
+                sort_turn = turn_num if turn_num is not None else 10**9
+                seq += 1
+                seen_batch.append((source_id, seq))
+                msg_batch.append(
+                    (
+                        source_id,
+                        sort_turn,
+                        rec.line_no,
+                        role,
+                        str(raw_content),
+                        msg_ts.isoformat() if msg_ts else None,
+                    )
+                )
+
+                if len(msg_batch) >= flush_size:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO conv_seen (source_id, first_seq) VALUES (?, ?)",
+                        seen_batch,
+                    )
+                    conn.executemany(
+                        "INSERT INTO msg_rows "
+                        "(source_id, sort_turn, line_no, role, content, ts_iso) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        msg_batch,
+                    )
+                    conn.commit()
+                    seen_batch.clear()
+                    msg_batch.clear()
+
+            if msg_batch:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO conv_seen (source_id, first_seq) VALUES (?, ?)",
+                    seen_batch,
+                )
+                conn.executemany(
+                    "INSERT INTO msg_rows "
+                    "(source_id, sort_turn, line_no, role, content, ts_iso) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    msg_batch,
+                )
+                conn.commit()
+
+            conn.execute("CREATE INDEX ix_msg_merge ON msg_rows(source_id, sort_turn, line_no)")
+            conn.execute("CREATE INDEX ix_conv_seq ON conv_seen(first_seq)")
+            conn.commit()
+
+            cur = conn.execute(
+                """
+                SELECT m.source_id, m.line_no, m.role, m.content, m.ts_iso
+                FROM conv_seen c
+                JOIN msg_rows m ON m.source_id = c.source_id
+                ORDER BY c.first_seq ASC, m.sort_turn ASC, m.line_no ASC
+                """
+            )
+
+            current_sid: str | None = None
+            first_line_no = 0
+            messages: list[ParsedMessage] = []
+            turn_idx = 0
+            started_at: datetime | None = None
+
+            def _build_conv(
+                sid: str,
+                line_no: int,
+                msgs: list[ParsedMessage],
+                s_at: datetime | None,
+            ) -> ParsedConversation:
+                stats.record_timestamp(s_at)
+                stats.valid_conversations += 1
+                return ParsedConversation(
+                    source_id=sid,
+                    started_at=s_at,
+                    turn_count=len(msgs),
+                    char_len=sum(len(m.content) for m in msgs),
+                    meta={"line_no": line_no},
+                    messages=msgs,
+                )
+
+            while True:
+                rows = cur.fetchmany(2000)
+                if not rows:
+                    break
+                for sid, line_no, role, content, ts_iso in rows:
+                    if current_sid is not None and sid != current_sid:
+                        yield _build_conv(current_sid, first_line_no, messages, started_at)
+                        messages = []
+                        turn_idx = 0
+                        started_at = None
+                    if current_sid != sid:
+                        current_sid = sid
+                        first_line_no = int(line_no)
+                    turn_idx += 1
+                    parsed_ts = datetime.fromisoformat(ts_iso) if ts_iso else None
+                    if started_at is None and parsed_ts is not None:
+                        started_at = parsed_ts
+                    messages.append(
+                        ParsedMessage(
+                            role=role,
+                            content=content,
+                            turn=turn_idx,
+                            timestamp=parsed_ts,
+                        )
+                    )
+
+            if current_sid is not None and messages:
+                yield _build_conv(current_sid, first_line_no, messages, started_at)
+        finally:
+            conn.close()
 
 
 def reservoir_sample(

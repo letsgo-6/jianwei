@@ -63,7 +63,10 @@ class ClusterMember(Base):
     """簇与会话的隶属关系表。"""
 
     __tablename__ = "cluster_members"
-    __table_args__ = (Index("ix_cluster_members_job_cluster", "job_id", "cluster_id"),)
+    __table_args__ = (
+        Index("ix_cluster_members_job_cluster", "job_id", "cluster_id"),
+        Index("ix_cluster_members_job_conv", "job_id", "conversation_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     job_id: Mapped[str] = mapped_column(

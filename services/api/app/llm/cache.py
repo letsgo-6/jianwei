@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,66 +22,83 @@ def make_cache_key(model: str, prompt_version: str, messages: list[LLMMessage]) 
 
 
 class LLMCache:
-    """内存 + 独立 SQLite 文件缓存（避免干扰主库事务）。"""
+    """内存 + 独立 SQLite 文件持久连接缓存（避免每次 get/set 开关文件并隔离主库事务）。"""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self._memory: dict[str, tuple[str, int, int]] = {}
         self._db_path = db_path
+        self._lock = threading.Lock()
+        self._conn: sqlite3.Connection | None = None
         if self._db_path is not None:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(self._db_path, timeout=5.0) as conn:
-                conn.execute("PRAGMA journal_mode=WAL;")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS llm_cache (
-                        cache_key TEXT PRIMARY KEY,
-                        response_text TEXT NOT NULL,
-                        tokens_in INTEGER NOT NULL,
-                        tokens_out INTEGER NOT NULL
-                    )
-                    """
+            conn = sqlite3.connect(
+                self._db_path,
+                timeout=10.0,
+                check_same_thread=False,
+            )
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS llm_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    response_text TEXT NOT NULL,
+                    tokens_in INTEGER NOT NULL,
+                    tokens_out INTEGER NOT NULL
                 )
-                conn.commit()
+                """
+            )
+            conn.commit()
+            self._conn = conn
 
     def get(self, key: str) -> tuple[str, TokenUsage] | None:
         """命中返回 (response_text, TokenUsage)，未命中返回 None。"""
-        hit = self._memory.get(key)
-        if hit is not None:
-            return hit[0], TokenUsage(tokens_in=hit[1], tokens_out=hit[2])
-        if self._db_path is None:
-            return None
-        with sqlite3.connect(self._db_path, timeout=5.0) as conn:
-            row = conn.execute(
+        with self._lock:
+            hit = self._memory.get(key)
+            if hit is not None:
+                return hit[0], TokenUsage(tokens_in=hit[1], tokens_out=hit[2])
+            if self._conn is None:
+                return None
+            row = self._conn.execute(
                 "SELECT response_text, tokens_in, tokens_out FROM llm_cache WHERE cache_key = ?",
                 (key,),
             ).fetchone()
-        if row is None:
-            return None
-        self._memory[key] = (row[0], int(row[1]), int(row[2]))
-        return row[0], TokenUsage(tokens_in=int(row[1]), tokens_out=int(row[2]))
+            if row is None:
+                return None
+            self._memory[key] = (row[0], int(row[1]), int(row[2]))
+            return row[0], TokenUsage(tokens_in=int(row[1]), tokens_out=int(row[2]))
 
     def set(self, key: str, response_text: str, usage: TokenUsage) -> None:
         """写入缓存。"""
-        self._memory[key] = (response_text, usage.tokens_in, usage.tokens_out)
-        if self._db_path is None:
-            return
-        with sqlite3.connect(self._db_path, timeout=5.0) as conn:
-            conn.execute(
+        with self._lock:
+            self._memory[key] = (response_text, usage.tokens_in, usage.tokens_out)
+            if self._conn is None:
+                return
+            self._conn.execute(
                 """
                 INSERT OR REPLACE INTO llm_cache (cache_key, response_text, tokens_in, tokens_out)
                 VALUES (?, ?, ?, ?)
                 """,
                 (key, response_text, usage.tokens_in, usage.tokens_out),
             )
-            conn.commit()
+            self._conn.commit()
 
     def clear(self) -> None:
         """清空内存与磁盘缓存（仅测试用途）。"""
-        self._memory.clear()
-        if self._db_path is not None and self._db_path.exists():
-            with sqlite3.connect(self._db_path, timeout=5.0) as conn:
-                conn.execute("DELETE FROM llm_cache")
-                conn.commit()
+        with self._lock:
+            self._memory.clear()
+            if self._conn is not None:
+                self._conn.execute("DELETE FROM llm_cache")
+                self._conn.commit()
+
+    def close(self) -> None:
+        """显式关闭持久 SQLite 缓存连接。"""
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     def stats(self) -> dict[str, Any]:
-        return {"memory_entries": len(self._memory)}
+        with self._lock:
+            return {"memory_entries": len(self._memory)}

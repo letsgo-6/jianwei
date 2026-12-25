@@ -98,17 +98,24 @@ def prepare_for_llm(
     )
 
 
+_DEFAULT_ACTIVE_REDACTOR: Redactor | None = None
+
+
+def _get_default_active_redactor() -> Redactor:
+    """懒加载并复用默认已启用脱敏规则的编译实例，避免每次外发调用重编正则。"""
+    global _DEFAULT_ACTIVE_REDACTOR
+    if _DEFAULT_ACTIVE_REDACTOR is None:
+        active_rules = [r for r in default_redaction_rules() if r.enabled]
+        _DEFAULT_ACTIVE_REDACTOR = Redactor(active_rules)
+    return _DEFAULT_ACTIVE_REDACTOR
+
+
 def assert_no_unredacted_pii(
     text: str,
     rules: Sequence[RedactionRuleConfig] | None = None,
 ) -> None:
     """运行时安全断言：检查待发送文本中是否残留已启用核心脱敏规则命中。"""
-    active_rules = (
-        list(rules)
-        if rules is not None
-        else [r for r in default_redaction_rules() if r.enabled]
-    )
-    redactor = Redactor(active_rules)
+    redactor = _get_default_active_redactor() if rules is None else Redactor(list(rules))
     _, hits = redactor.redact_text(text)
     if hits:
         raise AppError(

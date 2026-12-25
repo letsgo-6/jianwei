@@ -16,6 +16,7 @@ from typing import Protocol
 
 import numpy as np
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models.analysis import Embedding
@@ -66,40 +67,43 @@ class DeterministicNgramBackend:
         if n == 0:
             return np.zeros((0, self.dim), dtype=np.float32)
 
-        mat = np.zeros((n, self.dim), dtype=np.float32)
+        dim = self.dim
+        crc32 = zlib.crc32
+        adler32 = zlib.adler32
+        mat = np.zeros((n, dim), dtype=np.float32)
         for row_idx, raw in enumerate(texts):
             norm = normalize_text_for_hash(raw).lower()
             if not norm:
                 mat[row_idx, 0] = 1.0
                 continue
 
-            vec = mat[row_idx]
+            # 在 Python 局部列表累加哈希特征，避免循环内逐元素跨 Python->NumPy 索引写入
+            buf = [0.0] * dim
             compact = norm.replace(" ", "")
-            tokens: list[str] = []
-            # 1/2/3-gram 捕获中文短语局部语义与关键词边界
             length = len(compact)
-            for size in (1, 2, 3):
-                for i in range(max(0, length - size + 1)):
-                    tokens.append(f"{size}:{compact[i : i + size]}")
-            # 保留空白分词捕获英文/代码标识符
+            for size, weight in ((1, 1.0), (2, 1.5), (3, 1.5)):
+                prefix = f"{size}:"
+                limit = length - size + 1
+                if limit > 0:
+                    for i in range(limit):
+                        raw_b = (prefix + compact[i : i + size]).encode("utf-8")
+                        col = crc32(raw_b) % dim
+                        buf[col] += weight if (adler32(raw_b) & 1) == 0 else -weight
+
             for word in norm.split():
                 if len(word) >= 2:
-                    tokens.append(f"w:{word}")
+                    raw_b = ("w:" + word).encode("utf-8")
+                    col = crc32(raw_b) % dim
+                    buf[col] += 1.0 if (adler32(raw_b) & 1) == 0 else -1.0
 
-            for tok in tokens:
-                raw_b = tok.encode("utf-8")
-                h1 = zlib.crc32(raw_b)
-                h2 = zlib.adler32(raw_b)
-                col = h1 % self.dim
-                sign = 1.0 if (h2 & 1) == 0 else -1.0
-                weight = 1.5 if tok.startswith(("2:", "3:")) else 1.0
-                vec[col] += sign * weight
+            mat[row_idx] = buf
 
-            norm_val = float(np.linalg.norm(vec))
-            if norm_val > 1e-12:
-                vec /= norm_val
-            else:
-                vec[0] = 1.0
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        zero_mask = norms[:, 0] <= 1e-12
+        if np.any(zero_mask):
+            mat[zero_mask, 0] = 1.0
+            norms[zero_mask, 0] = 1.0
+        mat /= norms
         return mat
 
 
@@ -205,7 +209,7 @@ def embed_texts_with_cache(
     computed_count = len(missing_hashes)
 
     batch_size = max(1, config.batch_size)
-    new_rows: list[Embedding] = []
+    new_rows: list[dict[str, object]] = []
     for start in range(0, len(missing_hashes), batch_size):
         batch_hashes = missing_hashes[start : start + batch_size]
         batch_texts = [unique_map[h] for h in batch_hashes]
@@ -214,17 +218,20 @@ def embed_texts_with_cache(
             vec = np.asarray(encoded[idx], dtype=np.float32)
             vectors_by_hash[h] = vec
             new_rows.append(
-                Embedding(
-                    id=f"emb_{uuid.uuid4().hex[:14]}",
-                    text_hash=h,
-                    model=model_name,
-                    dim=int(vec.shape[0]),
-                    vector=vec.tobytes(),
-                )
+                {
+                    "id": f"emb_{uuid.uuid4().hex[:14]}",
+                    "text_hash": h,
+                    "model": model_name,
+                    "dim": int(vec.shape[0]),
+                    "vector": vec.tobytes(),
+                }
             )
 
     if new_rows:
-        db.add_all(new_rows)
+        for start in range(0, len(new_rows), 500):
+            stmt = sqlite_insert(Embedding).values(new_rows[start : start + 500])
+            stmt = stmt.on_conflict_do_nothing(index_elements=["text_hash", "model"])
+            db.execute(stmt)
         db.commit()
 
     return EmbeddingBatchResult(

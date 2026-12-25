@@ -25,6 +25,7 @@ class Job(Base):
     """一次完整分析运行（版本单位）。"""
 
     __tablename__ = "jobs"
+    __table_args__ = (Index("ix_jobs_dataset_id", "dataset_id"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     dataset_id: Mapped[str] = mapped_column(
@@ -105,7 +106,10 @@ class Label(Base):
     """通过结构化与证据校验的会话打标结论。"""
 
     __tablename__ = "labels"
-    __table_args__ = (UniqueConstraint("job_id", "conversation_id", name="uq_labels_job_conv"),)
+    __table_args__ = (
+        UniqueConstraint("job_id", "conversation_id", name="uq_labels_job_conv"),
+        Index("ix_labels_job_outcome", "job_id", "outcome"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     job_id: Mapped[str] = mapped_column(

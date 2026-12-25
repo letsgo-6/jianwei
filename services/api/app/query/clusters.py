@@ -25,6 +25,20 @@ from app.schemas.clusters import (
 )
 
 
+@dataclass(slots=True)
+class _LabelLite:
+    """轻量列投影标签对象，避免 effective_tree 实例化万级完整 ORM。"""
+
+    conversation_id: str
+    outcome: str
+    failure_types: list[str]
+    signals: list[str]
+    task_summary: str
+    domain: str
+    evidence: str
+    confidence: float
+
+
 @dataclass
 class EffectiveComputation:
     """effective_tree 内部完整计算结果（供查询接口与 overrides 同步 cluster_stats 复用）。"""
@@ -35,7 +49,7 @@ class EffectiveComputation:
     samples_by_cluster: dict[str, list[str]]
     outlier_cluster_ids: set[str]
     all_nodes_by_id: dict[str, ClusterNodeRead]
-    labels_by_conv: dict[str, Label]
+    labels_by_conv: dict[str, _LabelLite]
     probs_by_conv: dict[str, float]
     valid_l1_ids: set[str]
     valid_l2_ids: set[str]
@@ -74,10 +88,26 @@ def compute_effective_state(
             .order_by(Cluster.created_at.asc(), Cluster.id.asc())
         ).all()
     )
-    members = list(
-        db.scalars(select(ClusterMember).where(ClusterMember.job_id == job_id)).all()
-    )
-    labels = list(db.scalars(select(Label).where(Label.job_id == job_id)).all())
+    member_rows = db.execute(
+        select(
+            ClusterMember.cluster_id,
+            ClusterMember.conversation_id,
+            ClusterMember.membership_prob,
+            ClusterMember.is_outlier,
+        ).where(ClusterMember.job_id == job_id)
+    ).all()
+    label_rows = db.execute(
+        select(
+            Label.conversation_id,
+            Label.outcome,
+            Label.failure_types,
+            Label.signals,
+            Label.task_summary,
+            Label.domain,
+            Label.evidence,
+            Label.confidence,
+        ).where(Label.job_id == job_id)
+    ).all()
     overrides = list(
         db.scalars(
             select(ClusterOverride)
@@ -89,7 +119,20 @@ def compute_effective_state(
         db.scalars(select(ClusterStat).where(ClusterStat.job_id == job_id)).all()
     )
 
-    labels_by_conv = {lb.conversation_id: lb for lb in labels}
+    labels_by_conv: dict[str, _LabelLite] = {
+        cid: _LabelLite(
+            conversation_id=cid,
+            outcome=outcome,
+            failure_types=list(failure_types or []),
+            signals=list(signals or []),
+            task_summary=task_summary,
+            domain=domain,
+            evidence=evidence,
+            confidence=confidence,
+        )
+        for cid, outcome, failure_types, signals, task_summary, domain, evidence, confidence
+        in label_rows
+    }
     stats_by_cid = {st.cluster_id: st for st in stats_rows}
 
     l2_map: dict[str, dict[str, Any]] = {}
@@ -121,14 +164,14 @@ def compute_effective_state(
 
     probs_by_conv: dict[str, float] = {}
     outlier_flags: dict[str, list[bool]] = {}
-    for m in members:
-        probs_by_conv[m.conversation_id] = m.membership_prob
-        if m.cluster_id in l1_map:
-            node = l1_map[m.cluster_id]
-            if m.conversation_id not in node["member_set"]:
-                node["member_set"].add(m.conversation_id)
-                node["members"].append(m.conversation_id)
-            outlier_flags.setdefault(m.cluster_id, []).append(bool(m.is_outlier))
+    for m_cluster_id, m_conv_id, m_prob, m_is_outlier in member_rows:
+        probs_by_conv[m_conv_id] = m_prob
+        if m_cluster_id in l1_map:
+            node = l1_map[m_cluster_id]
+            if m_conv_id not in node["member_set"]:
+                node["member_set"].add(m_conv_id)
+                node["members"].append(m_conv_id)
+            outlier_flags.setdefault(m_cluster_id, []).append(bool(m_is_outlier))
 
     for cid, flags in outlier_flags.items():
         if flags and all(flags):
@@ -423,8 +466,10 @@ def effective_tree(
     *,
     include_excluded: bool = False,
 ) -> EffectiveClusterTreeResponse:
-    """获取经过全部 cluster_overrides 叠加后的有效意图簇树。"""
-    return compute_effective_state(db, job_id, include_excluded=include_excluded).response
+    """获取经过全部 cluster_overrides 叠加后的有效意图簇树（默认复用物化快速路径）。"""
+    if not include_excluded:
+        return effective_tree_fast_stats(db, job_id)
+    return compute_effective_state(db, job_id, include_excluded=True).response
 
 
 def effective_tree_fast_stats(
@@ -457,7 +502,7 @@ def effective_tree_fast_stats(
     )
 
     if not clusters or not stats_rows:
-        return effective_tree(db, job_id, include_excluded=False)
+        return compute_effective_state(db, job_id, include_excluded=False).response
 
     stats_by_cid = {st.cluster_id: st for st in stats_rows}
     l2_map: dict[str, dict[str, Any]] = {}
@@ -691,16 +736,62 @@ def effective_tree_fast_stats(
     )
 
 
+def _build_sample_cards_from_db(
+    db: Session,
+    job_id: str,
+    sample_ids: list[str],
+) -> list[ClusterSampleConversation]:
+    """仅按代表样本 ID（最多 5 条）做精准 IN 查询，避免全量拉取 1 万条标签。"""
+    if not sample_ids:
+        return []
+    label_rows = db.execute(
+        select(
+            Label.conversation_id,
+            Label.task_summary,
+            Label.outcome,
+            Label.failure_types,
+            Label.signals,
+            Label.evidence,
+        ).where(Label.job_id == job_id, Label.conversation_id.in_(sample_ids))
+    ).all()
+    lbl_map = {r[0]: r for r in label_rows}
+    prob_rows = db.execute(
+        select(ClusterMember.conversation_id, ClusterMember.membership_prob).where(
+            ClusterMember.job_id == job_id,
+            ClusterMember.conversation_id.in_(sample_ids),
+        )
+    ).all()
+    prob_map = {cid: float(prob) for cid, prob in prob_rows}
+
+    cards: list[ClusterSampleConversation] = []
+    for cid in sample_ids:
+        row = lbl_map.get(cid)
+        if row is None:
+            continue
+        cards.append(
+            ClusterSampleConversation(
+                conversation_id=cid,
+                task_summary=row[1],
+                outcome=row[2],
+                failure_types=list(row[3] or []),
+                signals=list(row[4] or []),
+                evidence=row[5],
+                membership_prob=prob_map.get(cid, 1.0),
+            )
+        )
+    return cards
+
+
 def get_cluster_detail(
     db: Session,
     job_id: str,
     cluster_id: str,
 ) -> ClusterDetailResponse:
-    """获取单个有效簇（含虚拟「其他」桶）的统计详情与代表样本。"""
-    state = compute_effective_state(db, job_id, include_excluded=True)
+    """获取单个有效簇（含虚拟「其他」桶）的统计详情与代表样本（优先走物化快路径）。"""
+    fast_tree = effective_tree_fast_stats(db, job_id)
 
     if cluster_id == "__other__":
-        ob = state.response.other_bucket
+        ob = fast_tree.other_bucket
         other_node = ClusterNodeRead(
             id="__other__",
             level=1,
@@ -724,15 +815,39 @@ def get_cluster_detail(
                     break
             if len(sample_ids) >= 5:
                 break
-        samples = _build_sample_cards(sample_ids, state)
         return ClusterDetailResponse(
             job_id=job_id,
             cluster=other_node,
             parent_label=None,
-            samples=samples,
+            samples=_build_sample_cards_from_db(db, job_id, sample_ids),
             children_clusters=ob.children,
         )
 
+    fast_nodes: dict[str, ClusterNodeRead] = {}
+    for g in fast_tree.level2:
+        fast_nodes[g.id] = g
+        for ch in g.children:
+            fast_nodes[ch.id] = ch
+    for ch in fast_tree.other_bucket.children:
+        fast_nodes[ch.id] = ch
+
+    fast_node = fast_nodes.get(cluster_id)
+    if fast_node is not None:
+        parent_label = (
+            fast_nodes[fast_node.parent_id].label
+            if fast_node.parent_id and fast_node.parent_id in fast_nodes
+            else None
+        )
+        return ClusterDetailResponse(
+            job_id=job_id,
+            cluster=fast_node,
+            parent_label=parent_label,
+            samples=_build_sample_cards_from_db(db, job_id, fast_node.sample_conversation_ids),
+            children_clusters=fast_node.children,
+        )
+
+    # 若目标为已被 exclude 隐藏的历史簇，回退轻量全量重算
+    state = compute_effective_state(db, job_id, include_excluded=True)
     node = state.all_nodes_by_id.get(cluster_id)
     if node is None:
         raise AppError(
@@ -779,6 +894,19 @@ def _build_sample_cards(
     return cards
 
 
+def has_membership_overrides(db: Session, job_id: str) -> bool:
+    """判断任务是否存在会改变会话隶属关系的 merge / move 叠加操作。"""
+    found = db.scalar(
+        select(ClusterOverride.id)
+        .where(
+            ClusterOverride.job_id == job_id,
+            ClusterOverride.kind.in_(["merge", "move"]),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 def list_cluster_conversations(
     db: Session,
     job_id: str,
@@ -793,6 +921,219 @@ def list_cluster_conversations(
     q: str | None = None,
 ) -> ClusterConversationListResponse:
     """分页检索指定有效簇（L1/L2/__other__）下的已打标会话列表。"""
+    # 快路径：无 merge/move 成员变更时，仅查询目标簇成员而非加载全站 1 万条标签
+    if not has_membership_overrides(db, job_id):
+        fast_tree = effective_tree_fast_stats(db, job_id)
+        target_l1_ids: list[str] = []
+        if cluster_id == "__other__":
+            target_l1_ids = [ch.id for ch in fast_tree.other_bucket.children]
+        else:
+            matched_l2 = next((g for g in fast_tree.level2 if g.id == cluster_id), None)
+            if matched_l2 is not None:
+                target_l1_ids = [ch.id for ch in matched_l2.children]
+                # 包含同父大类下被折叠进「其他」的底层子簇
+                target_l1_ids.extend(
+                    ch.id
+                    for ch in fast_tree.other_bucket.children
+                    if ch.parent_id == cluster_id
+                )
+            else:
+                exists_cl = db.scalar(
+                    select(Cluster.id).where(Cluster.job_id == job_id, Cluster.id == cluster_id)
+                )
+                if exists_cl is not None:
+                    target_l1_ids = [cluster_id]
+                else:
+                    raise AppError(
+                        code="E_CLUSTER_NOT_FOUND",
+                        message=f"未找到簇：{cluster_id}",
+                        status_code=404,
+                        details={"job_id": job_id, "cluster_id": cluster_id},
+                    )
+
+        member_rows = (
+            db.execute(
+                select(
+                    ClusterMember.conversation_id,
+                    ClusterMember.membership_prob,
+                    ClusterMember.is_outlier,
+                ).where(
+                    ClusterMember.job_id == job_id,
+                    ClusterMember.cluster_id.in_(target_l1_ids),
+                )
+            ).all()
+            if target_l1_ids
+            else []
+        )
+        ordered_cids: list[str] = []
+        seen_cids: set[str] = set()
+        prob_map: dict[str, float] = {}
+        outlier_set: set[str] = set()
+        for cid, prob, is_out in member_rows:
+            if cid not in seen_cids:
+                seen_cids.add(cid)
+                ordered_cids.append(cid)
+            prob_map[cid] = float(prob)
+            if is_out:
+                outlier_set.add(cid)
+
+        q_low = (q or "").strip().lower()
+        need_in_mem_filter = bool(failure_type or signal or has_signal or q_low)
+        if not need_in_mem_filter and ordered_cids:
+            # 纯 SQL 过滤与分页，仅取当页 50 条
+            filtered_cids: list[str] = []
+            for start in range(0, len(ordered_cids), 800):
+                chunk = ordered_cids[start : start + 800]
+                stmt = select(Label.conversation_id).where(
+                    Label.job_id == job_id,
+                    Label.conversation_id.in_(chunk),
+                )
+                if outcome:
+                    stmt = stmt.where(Label.outcome == outcome)
+                hit_set = set(db.scalars(stmt).all())
+                filtered_cids.extend(c for c in chunk if c in hit_set)
+            total = len(filtered_cids)
+            offset = max(0, (page - 1) * size)
+            page_cids = filtered_cids[offset : offset + size]
+            page_labels_map: dict[str, tuple[Any, ...]] = {}
+            if page_cids:
+                for row in db.execute(
+                    select(
+                        Label.conversation_id,
+                        Label.task_summary,
+                        Label.domain,
+                        Label.outcome,
+                        Label.failure_types,
+                        Label.signals,
+                        Label.evidence,
+                        Label.confidence,
+                    ).where(Label.job_id == job_id, Label.conversation_id.in_(page_cids))
+                ).all():
+                    page_labels_map[row[0]] = row
+            conv_meta_fast: dict[str, tuple[str, int]] = {}
+            if page_cids:
+                for cid, src_id, turns in db.execute(
+                    select(Conversation.id, Conversation.source_id, Conversation.turn_count).where(
+                        Conversation.id.in_(page_cids)
+                    )
+                ).all():
+                    conv_meta_fast[cid] = (src_id, turns)
+            items_fast = [
+                ClusterConversationItem(
+                    conversation_id=cid,
+                    source_id=conv_meta_fast.get(cid, (cid, 0))[0],
+                    turn_count=conv_meta_fast.get(cid, (cid, 0))[1],
+                    task_summary=page_labels_map[cid][1],
+                    domain=page_labels_map[cid][2],
+                    outcome=page_labels_map[cid][3],
+                    failure_types=list(page_labels_map[cid][4] or []),
+                    signals=list(page_labels_map[cid][5] or []),
+                    evidence=page_labels_map[cid][6],
+                    confidence=page_labels_map[cid][7],
+                    membership_prob=prob_map.get(cid, 1.0),
+                    is_outlier=cid in outlier_set,
+                )
+                for cid in page_cids
+                if cid in page_labels_map
+            ]
+            return ClusterConversationListResponse(
+                job_id=job_id,
+                cluster_id=cluster_id,
+                items=items_fast,
+                total=total,
+                page=page,
+                size=size,
+            )
+
+        # 有 JSON 字段或文本检索时，仅加载当前目标簇的轻量标签列
+        lbl_map_target: dict[str, _LabelLite] = {}
+        for start in range(0, len(ordered_cids), 800):
+            chunk = ordered_cids[start : start + 800]
+            stmt_l = select(
+                Label.conversation_id,
+                Label.outcome,
+                Label.failure_types,
+                Label.signals,
+                Label.task_summary,
+                Label.domain,
+                Label.evidence,
+                Label.confidence,
+            ).where(Label.job_id == job_id, Label.conversation_id.in_(chunk))
+            if outcome:
+                stmt_l = stmt_l.where(Label.outcome == outcome)
+            for (
+                cid,
+                l_outcome,
+                l_ft,
+                l_sig,
+                l_sum,
+                l_dom,
+                l_ev,
+                l_conf,
+            ) in db.execute(stmt_l).all():
+                lbl_map_target[cid] = _LabelLite(
+                    conversation_id=cid,
+                    outcome=l_outcome,
+                    failure_types=list(l_ft or []),
+                    signals=list(l_sig or []),
+                    task_summary=l_sum,
+                    domain=l_dom,
+                    evidence=l_ev,
+                    confidence=l_conf,
+                )
+
+        filtered_fast: list[tuple[str, _LabelLite]] = []
+        for cid in ordered_cids:
+            lb = lbl_map_target.get(cid)
+            if lb is None:
+                continue
+            if failure_type and failure_type not in lb.failure_types:
+                continue
+            if signal and signal not in lb.signals:
+                continue
+            if has_signal and not lb.signals:
+                continue
+            if q_low and q_low not in lb.task_summary.lower() and q_low not in lb.evidence.lower():
+                continue
+            filtered_fast.append((cid, lb))
+
+        total = len(filtered_fast)
+        offset = max(0, (page - 1) * size)
+        page_slice_f = filtered_fast[offset : offset + size]
+        page_cids_f = [cid for cid, _ in page_slice_f]
+        conv_meta_f: dict[str, tuple[str, int]] = {}
+        if page_cids_f:
+            for cid, src_id, turns in db.execute(
+                select(Conversation.id, Conversation.source_id, Conversation.turn_count).where(
+                    Conversation.id.in_(page_cids_f)
+                )
+            ).all():
+                conv_meta_f[cid] = (src_id, turns)
+        return ClusterConversationListResponse(
+            job_id=job_id,
+            cluster_id=cluster_id,
+            items=[
+                ClusterConversationItem(
+                    conversation_id=cid,
+                    source_id=conv_meta_f.get(cid, (cid, 0))[0],
+                    turn_count=conv_meta_f.get(cid, (cid, 0))[1],
+                    task_summary=lb.task_summary,
+                    domain=lb.domain,
+                    outcome=lb.outcome,
+                    failure_types=lb.failure_types,
+                    signals=lb.signals,
+                    evidence=lb.evidence,
+                    confidence=lb.confidence,
+                    membership_prob=prob_map.get(cid, 1.0),
+                    is_outlier=cid in outlier_set,
+                )
+                for cid, lb in page_slice_f
+            ],
+            total=total,
+            page=page,
+            size=size,
+        )
+
     state = compute_effective_state(db, job_id, include_excluded=True)
 
     if cluster_id == "__other__":
@@ -813,7 +1154,7 @@ def list_cluster_conversations(
             details={"job_id": job_id, "cluster_id": cluster_id},
         )
 
-    filtered: list[tuple[str, Label]] = []
+    filtered: list[tuple[str, _LabelLite]] = []
     q_low = (q or "").strip().lower()
     for cid in conv_ids:
         lb = state.labels_by_conv.get(cid)

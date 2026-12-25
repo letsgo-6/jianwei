@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -31,6 +32,8 @@ class EvalCase(Base):
             "input_hash",
             name="uq_eval_cases_job_src_hash",
         ),
+        Index("ix_eval_cases_job_created", "job_id", "created_at"),
+        Index("ix_eval_cases_job_dedup", "job_id", "dedup_group"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

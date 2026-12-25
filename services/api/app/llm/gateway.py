@@ -1,6 +1,7 @@
 """LLM 统一网关（唯一网络请求出口，实现四档结构化输出降级、缓存、成本审计与脱敏检查）。"""
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -75,12 +76,16 @@ class LLMGateway:
         concurrency: AdaptiveConcurrency | None = None,
         retry_delays: tuple[float, ...] = (1.0, 4.0, 9.0),
         privacy_check: bool = True,
+        buffer_audit_calls: bool = False,
     ) -> None:
         self.routing = routing or ModelRoutingConfig()
         self.pricing = pricing
         self.session_factory = session_factory
         self.retry_delays = retry_delays
         self.privacy_check = privacy_check
+        self.buffer_audit_calls = buffer_audit_calls
+        self._audit_lock = threading.Lock()
+        self._pending_audit_calls: list[dict[str, Any]] = []
 
         if provider is not None:
             self.provider = provider
@@ -397,6 +402,15 @@ class LLMGateway:
         except ValidationError as exc:
             return None, f"字段校验错误：{exc}"
 
+    def drain_buffered_calls(self) -> list[dict[str, Any]]:
+        """取出并清空内存中暂存的 LLMCall 审计记录，供流水线与业务行原子同事务批量写入。"""
+        with self._audit_lock:
+            if not self._pending_audit_calls:
+                return []
+            batch = self._pending_audit_calls
+            self._pending_audit_calls = []
+            return batch
+
     def _record_call(
         self,
         *,
@@ -411,23 +425,27 @@ class LLMGateway:
         ok: bool,
         error: str | None = None,
     ) -> None:
-        if self.session_factory is None:
+        if self.session_factory is None and not self.buffer_audit_calls:
             return
+        record = {
+            "id": f"call_{uuid.uuid4().hex[:14]}",
+            "job_id": job_id,
+            "stage": stage,
+            "model": model,
+            "prompt_version": prompt_version,
+            "tokens_in": usage.tokens_in,
+            "tokens_out": usage.tokens_out,
+            "cost": cost,
+            "latency_ms": latency_ms,
+            "cache_hit": cache_hit,
+            "ok": ok,
+            "error": error[:500] if error else None,
+        }
+        if self.buffer_audit_calls:
+            with self._audit_lock:
+                self._pending_audit_calls.append(record)
+            return
+        assert self.session_factory is not None
         with self.session_factory() as db:
-            db.add(
-                LLMCall(
-                    id=f"call_{uuid.uuid4().hex[:14]}",
-                    job_id=job_id,
-                    stage=stage,
-                    model=model,
-                    prompt_version=prompt_version,
-                    tokens_in=usage.tokens_in,
-                    tokens_out=usage.tokens_out,
-                    cost=cost,
-                    latency_ms=latency_ms,
-                    cache_hit=cache_hit,
-                    ok=ok,
-                    error=error[:500] if error else None,
-                )
-            )
+            db.add(LLMCall(**record))
             db.commit()
