@@ -4,6 +4,33 @@
 
 ---
 
+## [v0.3.0] - 2026-12-26
+
+基于 AI 产品经理 UX/UI 全量审判报告完成 4 个批次修复、纸面报告 UI 精修与离线构建加固（主提交 `f090976`）。
+
+### 1. 数据公信力与 `v0.5` 示例报告重建
+- **排除噪声桶进入机会排序**：`_run_score_stage` 默认过滤 `is_outlier`、`is_other` 与已排除簇，禁止其占据 Top 15 机会卡，并在 `/opportunities` 底部提供未归类长尾失败引导。
+- **小样本跨领域错聚修复**：`local_fast` 向量路径融合已打标 `domain` 子空间（32 维）与文本子空间（224 维），消除发票与退款等跨领域对话在小样本下混簇。
+- **示例报告升级**：`seed_demo.py` 的 `prompt_version` 升级至 `v0.5` 并重建 `demo`（6 个 L2 大类、12 个 L1 簇、9 张领域 100% 自洽机会卡、`#1` 聚焦「优化『发票开具与红冲咨询』场景承接与闭环能力」）。
+
+### 2. 已入库数据二次分析闭环与叠加层可逆
+- **免重传二次发起分析**：工作台 `/` 页头补齐「开始新分析」，`/` 与 `/datasets` 数据集表增加「发起分析」行操作，弹出 `StartAnalysisDrawer`（复用 `estimateJob` + `createJob`，支持选已有数据集、分析模板、Prompt 版本与预算上限）。
+- **入库计数回填与草稿防呆**：后端 `GET /api/datasets` 新增 `committed_conversations` 聚合回填（`row_total == 0` 且存在已落库会话时自动回填）；抽屉过滤未入库草稿并在 `/` 与 `/datasets` 展示「待入库草稿 / 去入库」引导。
+- **意图叠加层撤销恢复与机会卡联动**：新增 `DELETE /api/jobs/{job_id}/clusters/overrides/{override_id}`（删除后重算物化 `cluster_stats` 并保留 `demo` `403` 只读护栏）；`/map` 新增「已调整记录 / 已排除簇」可展开恢复抽屉与底部撤销 Toast；`/opportunities` 联动过滤已排除簇并标注已合并簇。
+
+### 3. AI PM 信息架构、评测中心三页签与全局快捷键
+- **工作台聚焦**：`/` 恢复 `LeadReport` 最近一份报告焦点摘要块（4 项大数字 + 确定性导语），历史分析任务表补齐「失败率」与「耗时」列。
+- **分析模板卡**：`/import` 第 4 步前置「完整报告 / 只做失败归因（`max_stage=name`）/ 只出回归评测集 / 自定义」4 张单选卡片，实时联动预估费用与耗时。
+- **评测中心 `/evals` 三页签**：新增只读 `GET /api/evals/runs` 与 `GET /api/evals/reports`（严格文件名正则与目录边界校验），提供「回归用例资产 / 打标校准档案（`v0.3`–`v0.5`）/ 门禁报告对比」三视图。
+- **全局导航与设置校准**：新增 `GET /api/conversations/search`、`⌘K / Ctrl+K` 命令面板、`G + O/M/C/E/H` 与 `?` 快捷键浮层；补齐 `/conversations` 侧栏高亮；`/settings` 默认落点设为首项 `models`，并更新「阿里云百炼 Qwen」预设为实测最优组合 `qwen-flash (0.15/1.5)`、`qwen-plus (0.8/2.0)`、`qwen-max (10.0/30.0)`。
+
+### 4. 纸面报告 UI 精修与离线构建加固
+- **交互与状态保持**：修复 Treemap 面包屑返回根视图时未重置 `zoomedRef` 的 Bug，统一左右交互并修复右侧清单裁切；隐藏根视图左下角空灰框、调轻无障碍纹理；同步 `/overview?view=table` 与 `/map?cat=&show_other=` URL 状态，以及 `/clusters/[cid]` → `/conversations/[id]` 返回时通过 `sessionStorage` 恢复筛选与 `scrollY`。
+- **纸面视觉规范收敛**：`/opportunities` 去除顶部白卡外框，将「导出全部 Markdown」降级为次级描边按钮并突出单一主焦点；已忽略机会卡与紧凑行统一使用 `h-row-compact`（严格 `44px`）且移除 `opacity-80`；全站清零 `animate-pulse`、`font-semibold`、`disabled:opacity-*`、`opacity-80`，补齐 `EvalCasePane` 驳回弹窗 `shadow-popover` 与点外关闭。
+- **离线构建与验证**：`apps/web/app/layout.tsx` 移除 `next/font/google` 改用离线安全字体栈以保障断网 Docker 构建；新增 `icon.svg` 与 `favicon.ico` 消除 `404`；补充 `tests/integration/test_ux_ui_audit_fixes.py`（全套 `pytest` 73 项通过、`import-linter` 5/5 KEPT）并刷新 `docs/images` 截图。
+
+---
+
 ## [v0.2.0] - 2026-12
 
 围绕 **安全性、性能与可复现质量门禁** 完成两轮工程修复与阿里云百炼（DashScope：`qwen-flash` / `qwen-plus` / `qwen-max`）真机评测，并合入 Docker Compose 示例初始化修复。
