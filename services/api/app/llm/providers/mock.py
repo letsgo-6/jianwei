@@ -9,6 +9,7 @@ from app.llm.cost import estimate_text_tokens
 from app.llm.interfaces import LLMMessage, ProviderResponse, TokenUsage
 
 _TURN_LINE_RE = re.compile(r"^\[(?:user|assistant|system|other)#\d+\]\s*(.+)$")
+_USER_TURN_LINE_RE = re.compile(r"^\[user#\d+\]\s*(.+)$")
 
 _DOMAIN_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -133,8 +134,25 @@ class MockLLMProvider:
         plain_text = "\n".join(turn_contents) if turn_contents else user_text
         lowered = plain_text.lower()
 
+        # 优先根据用户真实诉求句判断领域；首轮寒暄时跳过，避免误判助手报错文本
+        user_turns = self._extract_user_turn_contents(user_text)
+        primary_domain_text = (
+            turn_contents[0].lower() if (prompt_tier >= 3 and turn_contents) else lowered
+        )
+        if prompt_tier >= 3 and user_turns:
+            first_u = user_turns[0].splitlines()[0].strip()
+            if (first_u.startswith("你好，我要咨询") or len(first_u) < 14) and len(user_turns) >= 2:
+                # 通用开场含明确领域词时优先保留首轮，否则取全部用户轮拼接
+                first_dom = self._match_domain_keyword(first_u.lower())
+                if first_dom != "其他":
+                    primary_domain_text = first_u.lower()
+                else:
+                    primary_domain_text = "\n".join(user_turns).lower()
+            else:
+                primary_domain_text = first_u.lower()
+
         domain = self._classify_domain(
-            (turn_contents[0].lower() if (prompt_tier >= 3 and turn_contents) else lowered),
+            primary_domain_text,
             lowered,
             prompt_tier,
         )
@@ -154,10 +172,18 @@ class MockLLMProvider:
         else:
             outcome = "成功"
 
-        # 确定性提取真实原文子串作为 evidence
+        # 确定性提取真实原文子串作为 evidence，摘要优先选用户实质诉求轮
         evidence = self._pick_evidence(turn_contents, failures, signals)
-        first_user = turn_contents[0] if turn_contents else plain_text
-        task_summary = first_user.splitlines()[0].strip()[:28] or f"{domain}咨询"
+        picked_summary_src = turn_contents[0] if turn_contents else plain_text
+        if len(user_turns) >= 2:
+            first_u = user_turns[0].splitlines()[0].strip()
+            if first_u.startswith("你好，我要咨询") or len(first_u) < 14:
+                for u_msg in reversed(user_turns[1:]):
+                    first_line = u_msg.splitlines()[0].strip()
+                    if len(first_line) >= 10 and not first_line.startswith("订单编号是"):
+                        picked_summary_src = first_line
+                        break
+        task_summary = picked_summary_src.splitlines()[0].strip()[:28] or f"{domain}咨询"
 
         payload = {
             "task_summary": task_summary,
@@ -206,9 +232,58 @@ class MockLLMProvider:
         return contents
 
     @staticmethod
+    def _extract_user_turn_contents(user_text: str) -> list[str]:
+        """仅提取 [user#turn] 用户轮原文，便于在多轮开场寒暄后选取真实诉求。"""
+        contents: list[str] = []
+        current_lines: list[str] = []
+        in_user = False
+        for line in user_text.splitlines():
+            if line.startswith("[...已省略"):
+                continue
+            m = _TURN_LINE_RE.match(line)
+            if m:
+                if in_user and current_lines:
+                    contents.append("\n".join(current_lines))
+                current_lines = []
+                um = _USER_TURN_LINE_RE.match(line)
+                if um:
+                    in_user = True
+                    current_lines.append(um.group(1))
+                else:
+                    in_user = False
+            elif in_user:
+                current_lines.append(line)
+        if in_user and current_lines:
+            contents.append("\n".join(current_lines))
+        return contents
+
+    @staticmethod
+    def _match_domain_keyword(text_lowered: str) -> str:
+        # 业务域词优先于通用报错词，避免「开票系统报错 500」误归技术研发
+        ordered_domains = (
+            "发票税务",
+            "优惠活动",
+            "账户安全",
+            "订单物流",
+            "售后退款",
+            "产品咨询",
+            "技术研发",
+        )
+        rules_by_dom = dict(_DOMAIN_RULES)
+        for dom in ordered_domains:
+            if any(k in text_lowered for k in rules_by_dom[dom]):
+                return dom
+        return "其他"
+
+    @staticmethod
     def _classify_domain(primary_lowered: str, full_lowered: str, tier: int) -> str:
-        # v0.3 优先依据用户首句主诉界定领域边界；v0.1/v0.2 模拟早期领域边界模糊
+        # v0.3+ 优先依据用户主诉界定领域边界，且业务域词优先于通用报错词
         target = primary_lowered if tier >= 3 else full_lowered
+        if tier >= 3:
+            dom = MockLLMProvider._match_domain_keyword(target)
+            if dom != "其他":
+                return dom
+            return MockLLMProvider._match_domain_keyword(full_lowered)
         for dom, keywords in _DOMAIN_RULES:
             if any(k in target for k in keywords):
                 if tier == 1 and dom in ("产品咨询", "优惠活动"):
@@ -288,6 +363,21 @@ class MockLLMProvider:
 
         subtopic_rules: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             (
+                "快递物流与派送催促",
+                "用户关注包裹揽收、运输延迟、丢件及急送问题",
+                ("物流", "快递", "揽收", "丢件", "催件", "包裹", "漏发"),
+            ),
+            (
+                "收货地址修改与拦截",
+                "用户请求更改收货地址、漏发补发或订单拦截",
+                ("地址", "拦截"),
+            ),
+            (
+                "发票开具与红冲咨询",
+                "用户咨询专票抬头、税号变更、数电发票及红冲",
+                ("发票", "抬头", "专票", "红冲", "数电"),
+            ),
+            (
                 "退款到账进度查询",
                 "用户集中咨询退款审核与银行到账时间",
                 ("退款", "到账"),
@@ -295,22 +385,7 @@ class MockLLMProvider:
             (
                 "退货售后与拒退处理",
                 "用户咨询退换货条件、拒退申诉及售后赔付",
-                ("退货", "拒退", "赔付"),
-            ),
-            (
-                "快递物流与派送催促",
-                "用户关注包裹揽收、运输延迟、丢件及急送问题",
-                ("物流", "快递", "揽收", "丢件", "催件"),
-            ),
-            (
-                "收货地址修改与拦截",
-                "用户请求更改收货地址、漏发补发或订单拦截",
-                ("地址", "漏发", "拦截"),
-            ),
-            (
-                "发票开具与红冲咨询",
-                "用户咨询专票抬头、税号变更、数电发票及红冲",
-                ("发票", "抬头", "专票", "红冲", "数电"),
+                ("退货", "拒退"),
             ),
             (
                 "优惠券与满减活动规则",
@@ -325,7 +400,7 @@ class MockLLMProvider:
             (
                 "研发报错与接口排查",
                 "开发者咨询 SQL/Python/API 报错及框架兼容问题",
-                ("sql", "pandas", "python", "api", "报错", "429", "500"),
+                ("sql", "pandas", "python", "api", "fastapi", "sqlite", "turbopack", "429"),
             ),
             (
                 "报表导出与功能权限",

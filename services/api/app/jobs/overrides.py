@@ -18,6 +18,37 @@ from app.query.clusters import compute_effective_state
 from app.schemas.clusters import ClusterOverrideCreateRequest, EffectiveClusterTreeResponse
 
 
+def _materialize_from_effective_state(
+    db: Session,
+    job_id: str,
+    post_state,
+) -> None:
+    """按最新有效簇树全量同步刷新 cluster_stats 物化表。"""
+    db.execute(delete(ClusterStat).where(ClusterStat.job_id == job_id))
+    stat_rows: list[ClusterStat] = []
+    for cluster_id, m in post_state.metrics_by_cluster.items():
+        stat_rows.append(
+            ClusterStat(
+                id=f"cs_{uuid.uuid4().hex[:14]}",
+                job_id=job_id,
+                cluster_id=cluster_id,
+                size=m.size,
+                share=m.share,
+                success_rate=m.success_rate,
+                partial_rate=m.partial_rate,
+                failure_rate=m.failure_rate,
+                unknown_rate=m.unknown_rate,
+                dsat_rate=m.dsat_rate,
+                signal_breakdown=m.signal_breakdown,
+                failure_breakdown=m.failure_breakdown,
+                sample_conversation_ids=post_state.samples_by_cluster.get(cluster_id, []),
+                value_weight=m.value_weight,
+            )
+        )
+    if stat_rows:
+        db.add_all(stat_rows)
+
+
 def apply_cluster_override(
     db: Session,
     job_id: str,
@@ -112,31 +143,42 @@ def apply_cluster_override(
     db.flush()
 
     post_state = compute_effective_state(db, job_id, include_excluded=False)
+    _materialize_from_effective_state(db, job_id, post_state)
+    db.commit()
 
-    # 同步物化刷新 cluster_stats（使看板与机会分后续模块直读表始终与有效树一致）
-    db.execute(delete(ClusterStat).where(ClusterStat.job_id == job_id))
-    stat_rows: list[ClusterStat] = []
-    for cluster_id, m in post_state.metrics_by_cluster.items():
-        stat_rows.append(
-            ClusterStat(
-                id=f"cs_{uuid.uuid4().hex[:14]}",
-                job_id=job_id,
-                cluster_id=cluster_id,
-                size=m.size,
-                share=m.share,
-                success_rate=m.success_rate,
-                partial_rate=m.partial_rate,
-                failure_rate=m.failure_rate,
-                unknown_rate=m.unknown_rate,
-                dsat_rate=m.dsat_rate,
-                signal_breakdown=m.signal_breakdown,
-                failure_breakdown=m.failure_breakdown,
-                sample_conversation_ids=post_state.samples_by_cluster.get(cluster_id, []),
-                value_weight=m.value_weight,
-            )
+    return post_state.response
+
+
+def revoke_cluster_override(
+    db: Session,
+    job_id: str,
+    override_id: str,
+) -> EffectiveClusterTreeResponse:
+    """撤销并删除指定人工干预记录，随即重算并同步刷新 cluster_stats 物化表。"""
+    job = db.get(Job, job_id)
+    if job is None:
+        raise AppError(
+            code="E_JOB_NOT_FOUND",
+            message=f"没有找到分析任务：{job_id}",
+            status_code=404,
+            details={"job_id": job_id},
         )
-    if stat_rows:
-        db.add_all(stat_rows)
+    ensure_job_writable(job)
+
+    ov = db.get(ClusterOverride, override_id)
+    if ov is None or ov.job_id != job_id:
+        raise AppError(
+            code="E_OVERRIDE_NOT_FOUND",
+            message=f"未找到干预记录：{override_id}",
+            status_code=404,
+            details={"job_id": job_id, "override_id": override_id},
+        )
+
+    db.delete(ov)
+    db.flush()
+
+    post_state = compute_effective_state(db, job_id, include_excluded=False)
+    _materialize_from_effective_state(db, job_id, post_state)
     db.commit()
 
     return post_state.response

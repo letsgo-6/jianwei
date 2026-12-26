@@ -43,7 +43,9 @@ const DEFAULT_ROUTING: ModelRoutingConfig = {
 
 const DEFAULT_PRICING: Record<string, ModelPricing> = {
   'deepseek-chat': { in_per_1m: 2.0, out_per_1m: 8.0 },
-  'qwen-plus': { in_per_1m: 4.0, out_per_1m: 12.0 },
+  'qwen-flash': { in_per_1m: 0.15, out_per_1m: 1.5 },
+  'qwen-plus': { in_per_1m: 0.8, out_per_1m: 2.0 },
+  'qwen-max': { in_per_1m: 10.0, out_per_1m: 30.0 },
   mock: { in_per_1m: 2.0, out_per_1m: 8.0 },
 };
 
@@ -71,12 +73,13 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     id: 'dashscope',
     label: '阿里云百炼 Qwen',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    cheap: 'qwen-turbo',
+    cheap: 'qwen-flash',
     strong: 'qwen-plus',
-    judge: 'qwen-plus',
+    judge: 'qwen-max',
     pricing: {
-      'qwen-turbo': { in_per_1m: 0.3, out_per_1m: 0.6 },
+      'qwen-flash': { in_per_1m: 0.15, out_per_1m: 1.5 },
       'qwen-plus': { in_per_1m: 0.8, out_per_1m: 2.0 },
+      'qwen-max': { in_per_1m: 10.0, out_per_1m: 30.0 },
     },
   },
   {
@@ -151,7 +154,7 @@ const DEFAULT_SCORING: ScoringSettings = {
 };
 
 export default function SettingsPage() {
-  const [section, setSection] = useState<SettingsSection>('redaction');
+  const [section, setSection] = useState<SettingsSection>('models');
   const [rules, setRules] = useState<RedactionRuleConfig[]>([]);
   const [modelRouting, setModelRouting] = useState<ModelRoutingConfig>(DEFAULT_ROUTING);
   const [pricing, setPricing] = useState<Record<string, ModelPricing>>(DEFAULT_PRICING);
@@ -308,9 +311,7 @@ export default function SettingsPage() {
     setPricing((prev) => {
       const next = { ...prev };
       for (const [modelKey, price] of Object.entries(preset.pricing)) {
-        if (!next[modelKey]) {
-          next[modelKey] = price;
-        }
+        next[modelKey] = price;
       }
       return next;
     });
@@ -638,16 +639,18 @@ export default function SettingsPage() {
                       <button
                         type="button"
                         disabled={envSaving || !apiKeyInput.trim()}
+                        aria-disabled={envSaving || !apiKeyInput.trim()}
                         onClick={() => void handleSaveApiKey()}
-                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                       >
                         {envSaving ? '处理中...' : '保存密钥'}
                       </button>
                       <button
                         type="button"
                         disabled={envSaving || (!envStatus.has_api_key && !apiKeyInput.trim())}
+                        aria-disabled={envSaving || (!envStatus.has_api_key && !apiKeyInput.trim())}
                         onClick={() => void handleClearApiKey()}
-                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-danger transition-colors duration-fast hover:border-danger hover:bg-danger-wash disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-3.5 text-sm font-medium text-danger transition-colors duration-fast hover:border-danger hover:bg-danger-wash disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                       >
                         清除密钥
                       </button>
@@ -752,16 +755,18 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       disabled={saving || envSaving || connTesting}
+                      aria-disabled={saving || envSaving || connTesting}
                       onClick={() => void handleSaveModelSection()}
-                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                     >
                       {saving || envSaving ? '保存中...' : '保存模型配置'}
                     </button>
                     <button
                       type="button"
                       disabled={connTesting || saving || envSaving}
+                      aria-disabled={connTesting || saving || envSaving}
                       onClick={() => void handleTestConnection()}
-                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface-sunken px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface-sunken px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                     >
                       {connTesting ? '测试连接中...' : '测试连接'}
                     </button>
@@ -1528,7 +1533,7 @@ export default function SettingsPage() {
                           '默认权重与大类业务价值配置已保存，新任务及机会排序页将应用此口径。',
                         )
                       }
-                      className="inline-flex h-9 items-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors duration-fast hover:bg-accent-hover disabled:opacity-50"
+                      className="inline-flex h-9 items-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors duration-fast hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
                     >
                       {saving ? '保存中...' : '保存默认权重配置'}
                     </button>

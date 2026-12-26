@@ -296,7 +296,7 @@ export default function JobMonitorPage() {
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleCancel()}
-                className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-hover disabled:opacity-50"
+                className="inline-flex h-9 w-full items-center justify-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 {actionBusy ? '正在提交取消…' : '取消分析'}
               </button>
@@ -326,7 +326,7 @@ export default function JobMonitorPage() {
                     }
                     void handleResume(parsed);
                   }}
-                  className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors hover:bg-accent-hover disabled:opacity-50"
+                  className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   {actionBusy ? '正在恢复…' : '提高预算并继续'}
                 </button>
@@ -338,7 +338,7 @@ export default function JobMonitorPage() {
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleResume()}
-                className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 {actionBusy ? '正在恢复…' : '从中断处继续'}
               </button>

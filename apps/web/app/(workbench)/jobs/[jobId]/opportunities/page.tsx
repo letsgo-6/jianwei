@@ -257,12 +257,12 @@ function OpportunitiesContent() {
   if (loading && !data) {
     return (
       <div className="space-y-4">
-        <div className="h-16 animate-pulse rounded-sm border border-line bg-surface" />
+        <div className="h-16 rounded-sm border border-line bg-surface-sunken" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
-          <div className="h-96 animate-pulse rounded-sm border border-line bg-surface" />
+          <div className="h-96 rounded-sm border border-line bg-surface-sunken" />
           <div className="space-y-3">
-            <div className="h-36 animate-pulse rounded-sm border border-line bg-surface" />
-            <div className="h-36 animate-pulse rounded-sm border border-line bg-surface" />
+            <div className="h-36 rounded-sm border border-line bg-surface-sunken" />
+            <div className="h-36 rounded-sm border border-line bg-surface-sunken" />
           </div>
         </div>
       </div>
@@ -292,11 +292,11 @@ function OpportunitiesContent() {
 
   return (
     <div className="space-y-5">
-      {/* 顶部摘要与北极星采纳统计 */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-sm border border-line bg-surface px-5 py-4">
+      {/* 顶部摘要与北极星采纳统计（去白框平铺于纸底，导出降为次按钮避免多主色焦点） */}
+      <section className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-xl font-medium text-ink">
+            <h1 className="font-display text-xl font-semi text-ink">
               机会排序与需求卡片
             </h1>
             <StatusBadge variant="accent">
@@ -321,13 +321,27 @@ function OpportunitiesContent() {
           <a
             href={getJobOpportunitiesExportUrl(jobId, weights)}
             download
-            className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-accent px-3.5 text-xs font-medium text-ink-inverse hover:bg-accent-hover"
+            className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3.5 text-xs font-medium text-ink hover:bg-surface-hover"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             导出全部 Markdown
           </a>
         </div>
       </section>
+
+      {(data?.excluded_filtered_count ?? 0) > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-surface-sunken px-4 py-2 text-xs text-ink-muted">
+          <span className="tabular-nums">
+            已联动意图地图人工叠加层：自动隐藏 {data?.excluded_filtered_count} 张关联簇已被排除或合并吸收的旧卡片。
+          </span>
+          <Link
+            href={`/jobs/${encodeURIComponent(jobId)}/map`}
+            className="font-medium text-accent hover:underline"
+          >
+            管理已调整簇 →
+          </Link>
+        </div>
+      ) : null}
 
       {actionError ? (
         <div
@@ -357,7 +371,7 @@ function OpportunitiesContent() {
           <aside className="space-y-4 rounded-sm border border-line bg-surface p-4 lg:sticky lg:top-20">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-ink">权重公式调节</h2>
+                <h2 className="text-sm font-semi text-ink">权重公式调节</h2>
                 <span className="font-mono text-[11px] text-ink-muted">本地实时重排</span>
               </div>
               <p className="mt-1 rounded-xs bg-surface-sunken px-2.5 py-1.5 font-mono text-[11px] text-ink-muted">
@@ -401,7 +415,7 @@ function OpportunitiesContent() {
                     <label htmlFor={`slider-${field.key}`} className="font-medium text-ink">
                       {field.label}
                     </label>
-                    <span className="font-mono font-semibold text-accent tabular-nums">
+                    <span className="font-mono font-semi text-accent tabular-nums">
                       {weights[field.key].toFixed(1)}
                     </span>
                   </div>
@@ -430,8 +444,9 @@ function OpportunitiesContent() {
                 <button
                   type="button"
                   disabled={savingTeamPreset}
+                  aria-disabled={savingTeamPreset}
                   onClick={() => void handleSaveAsTeamProfile()}
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-accent bg-accent-wash px-3 text-xs font-medium text-accent hover:bg-accent hover:text-ink-inverse disabled:opacity-50"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-accent bg-accent-wash px-3 text-xs font-medium text-accent hover:bg-accent hover:text-ink-inverse disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   {savingTeamPreset ? '保存中…' : '保存为团队口径'}
@@ -497,12 +512,13 @@ function OpportunitiesContent() {
               />
             ) : (
               <>
-                {filteredItems.map(({ item, localScore, displayRank }) => (
+                {filteredItems.map(({ item, localScore, displayRank }, idx) => (
                   <OpportunityCard
                     key={item.id}
                     opportunity={item}
                     displayRank={displayRank}
                     displayScore={localScore}
+                    isPrimaryAction={idx === 0 && item.status === 'pending'}
                     submitting={submittingId === item.id}
                     readOnly={isDemo}
                     onDecide={handleDecide}
@@ -522,6 +538,21 @@ function OpportunitiesContent() {
                     </button>
                   </div>
                 ) : null}
+
+                {(data?.unclassified_failed_count ?? 0) > 0 ? (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-line bg-surface-sunken px-4 py-2.5 text-xs text-ink-muted">
+                    <span className="tabular-nums">
+                      另有 {data?.unclassified_failed_count} 条未归类长尾失败会话（分布在{' '}
+                      {data?.unclassified_cluster_count} 个长尾小簇），未纳入自动机会排序，建议前往意图地图人工拆分或归并。
+                    </span>
+                    <Link
+                      href={`/jobs/${encodeURIComponent(jobId)}/map?show_other=1`}
+                      className="shrink-0 font-medium text-accent hover:underline"
+                    >
+                      去意图地图拆分 →
+                    </Link>
+                  </div>
+                ) : null}
               </>
             )}
           </div>
@@ -536,8 +567,8 @@ export default function JobOpportunitiesPage() {
     <Suspense
       fallback={
         <div className="space-y-4">
-          <div className="h-16 animate-pulse rounded-sm border border-line bg-surface" />
-          <div className="h-80 animate-pulse rounded-sm border border-line bg-surface" />
+          <div className="h-16 rounded-sm border border-line bg-surface-sunken" />
+          <div className="h-80 rounded-sm border border-line bg-surface-sunken" />
         </div>
       }
     >

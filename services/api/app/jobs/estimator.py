@@ -36,8 +36,10 @@ def estimate_job_cost_and_duration(
     model: str,
     pricing: dict[str, ModelPricing],
     concurrency: int = 16,
+    max_stage: str = "evalgen",
+    template: str = "full_report",
 ) -> tuple[int, int, float, int]:
-    """根据抽样 20 条实测平均 token 估算成本与时长（公式对齐 01 §6.3）。"""
+    """根据抽样 20 条实测平均 token 估算成本与时长（公式对齐 01 §6.3 并随模板联动）。"""
     if total_conversations <= 0:
         return 0, 0, 0.0, 0
 
@@ -53,9 +55,22 @@ def estimate_job_cost_and_duration(
     per_item = (avg_in / 1_000_000.0) * price.in_per_1m + (
         avg_out / 1_000_000.0
     ) * price.out_per_1m
-    fixed_item = 0.05 if total_conversations >= 10 else 0.0
-    total_cost = round(total_conversations * per_item * _RETRY_REDUNDANCY_FACTOR + fixed_item, 4)
 
     eff_conc = max(1, concurrency)
-    duration_sec = max(2, int(round((total_conversations * 2.0) / eff_conc)))
+    base_duration = max(2, int(round((total_conversations * 2.0) / eff_conc)))
+
+    if max_stage == "label":
+        fixed_item = 0.0
+        duration_sec = max(2, int(round(base_duration * 0.65)))
+    elif max_stage == "name":
+        fixed_item = 0.02 if total_conversations >= 10 else 0.0
+        duration_sec = max(2, int(round(base_duration * 0.78)))
+    elif template == "eval_only":
+        fixed_item = 0.035 if total_conversations >= 10 else 0.0
+        duration_sec = max(2, int(round(base_duration * 0.88)))
+    else:
+        fixed_item = 0.05 if total_conversations >= 10 else 0.0
+        duration_sec = base_duration
+
+    total_cost = round(total_conversations * per_item * _RETRY_REDUNDANCY_FACTOR + fixed_item, 4)
     return avg_in, avg_out, total_cost, duration_sec

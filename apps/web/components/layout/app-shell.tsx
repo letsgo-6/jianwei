@@ -10,7 +10,8 @@ import {
   LayoutDashboard,
   Settings,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
+import { CommandPalette } from '@/components/layout/command-palette';
 
 interface NavItem {
   href: string;
@@ -27,7 +28,8 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         href: '/',
         label: '工作台',
         icon: LayoutDashboard,
-        match: (p) => p === '/' || p.startsWith('/jobs'),
+        match: (p) =>
+          p === '/' || p.startsWith('/jobs') || p.startsWith('/conversations'),
       },
       {
         href: '/import',
@@ -71,6 +73,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [helpOpen, setHelpOpen] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
 
   return (
     <>
@@ -150,13 +153,25 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <p className="mt-1.5 text-xs text-ink-muted">
                   支持 JSON / JSONL / CSV（最大 200MB）导入脱敏、7 阶段自动分析与聚类下钻、机会排序卡片（Markdown 导出）以及键盘流回归评测集（JSONL / promptfoo.yaml 导出）。
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setHelpOpen(false)}
-                  className="mt-3 text-xs font-medium text-accent hover:text-accent-hover"
-                >
-                  关闭
-                </button>
+                <div className="mt-3 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHelpOpen(false);
+                      setShortcutOpen(true);
+                    }}
+                    className="text-xs font-medium text-accent hover:text-accent-hover"
+                  >
+                    快捷键 (?)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHelpOpen(false)}
+                    className="text-xs font-medium text-ink-muted hover:text-ink"
+                  >
+                    关闭
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>
@@ -164,6 +179,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="min-w-0 flex-1">{children}</div>
       </div>
+
+      <Suspense fallback={null}>
+        <CommandPalette helpOpen={shortcutOpen} onHelpOpenChange={setShortcutOpen} />
+      </Suspense>
     </>
   );
 }

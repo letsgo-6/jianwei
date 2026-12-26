@@ -11,6 +11,8 @@ from app.jobs.evalcases_actions import patch_eval_case, trigger_evalcases_genera
 from app.query.evalcases import (
     export_job_evalcases_jsonl,
     export_job_promptfoo_yaml,
+    list_eval_gate_reports,
+    list_eval_runs,
     list_eval_sets,
     list_job_evalcases,
 )
@@ -20,6 +22,8 @@ from app.schemas.evalcases import (
     EvalCaseListResponse,
     EvalCasePatchRequest,
     EvalCasePatchResponse,
+    EvalGateReportListResponse,
+    EvalRunListResponse,
     EvalSetListResponse,
 )
 
@@ -31,6 +35,18 @@ DbSession = Annotated[Session, Depends(get_db)]
 def get_eval_sets(db: DbSession) -> EvalSetListResponse:
     """获取全站任务的评测集资产摘要列表。"""
     return list_eval_sets(db)
+
+
+@router.get("/evals/runs", response_model=EvalRunListResponse)
+def get_eval_runs(db: DbSession) -> EvalRunListResponse:
+    """获取打标 Prompt 校准历史档案（只读查询 eval_runs 表）。"""
+    return list_eval_runs(db)
+
+
+@router.get("/evals/reports", response_model=EvalGateReportListResponse)
+def get_eval_reports() -> EvalGateReportListResponse:
+    """安全枚举 data/exports/eval_*.json 汇总门禁报告（只读）。"""
+    return list_eval_gate_reports()
 
 
 @router.post("/jobs/{job_id}/evalcases/generate", response_model=EvalCaseGenerateResponse)

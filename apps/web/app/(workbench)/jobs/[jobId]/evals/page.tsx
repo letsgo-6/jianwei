@@ -376,8 +376,8 @@ function EvalWorkbenchContent() {
   if (loading && items.length === 0) {
     return (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
-        <div className="h-[460px] animate-pulse rounded-sm border border-line bg-surface" />
-        <div className="h-[460px] animate-pulse rounded-sm border border-line bg-surface" />
+        <div className="h-[460px] rounded-sm border border-line bg-surface-sunken" />
+        <div className="h-[460px] rounded-sm border border-line bg-surface-sunken" />
       </div>
     );
   }
@@ -417,8 +417,9 @@ function EvalWorkbenchContent() {
             <button
               type="button"
               disabled={generating}
+              aria-disabled={generating}
               onClick={() => void handleGenerateNow()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse hover:bg-accent-hover disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               {generating ? '生成中…' : '立即生成评测用例'}
@@ -627,8 +628,9 @@ function EvalWorkbenchContent() {
               <button
                 type="button"
                 disabled={undoStack.length === 0 || submitting}
+                aria-disabled={undoStack.length === 0 || submitting}
                 onClick={() => void handleUndo()}
-                className="inline-flex items-center gap-1 rounded-xs border border-line px-2 py-0.5 text-xs text-ink hover:bg-surface-hover disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-xs border border-line px-2 py-0.5 text-xs text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 <Undo2 className="h-3 w-3" aria-hidden="true" />
                 撤销 <span className="font-mono text-[11px] text-ink-muted">⌘Z</span>
@@ -670,8 +672,8 @@ export default function JobEvalsPage() {
     <Suspense
       fallback={
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
-          <div className="h-96 animate-pulse rounded-sm border border-line bg-surface" />
-          <div className="h-96 animate-pulse rounded-sm border border-line bg-surface" />
+          <div className="h-96 rounded-sm border border-line bg-surface-sunken" />
+          <div className="h-96 rounded-sm border border-line bg-surface-sunken" />
         </div>
       }
     >

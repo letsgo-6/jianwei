@@ -4,6 +4,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Trash2, Upload } from 'lucide-react';
+import {
+  ANALYSIS_TEMPLATES,
+  type AnalysisMaxStage,
+  type AnalysisTemplateKey,
+} from '@/components/domain/start-analysis-drawer';
 import { ConversationPreview } from '@/components/domain/conversation-preview';
 import { DesensitizeDiff } from '@/components/domain/desensitize-diff';
 import { MapFieldRow } from '@/components/domain/map-field-row';
@@ -86,6 +91,8 @@ export default function ImportPage() {
   } | null>(null);
 
   // Step 4 成本预估与分析任务参数
+  const [templateKey, setTemplateKey] = useState<AnalysisTemplateKey>('full_report');
+  const [maxStage, setMaxStage] = useState<AnalysisMaxStage>('evalgen');
   const [promptVersion, setPromptVersion] = useState<string>('v0.5');
   const [budgetCap, setBudgetCap] = useState<number>(60);
   const [estimate, setEstimate] = useState<JobEstimateResponse | null>(null);
@@ -102,24 +109,36 @@ export default function ImportPage() {
       ? Math.min(sampleSize, preview?.valid_conversations ?? sampleSize)
       : (preview?.valid_conversations ?? 0);
 
+  const effectiveDatasetId = dataset?.dataset_id ?? null;
   useEffect(() => {
-    if (step !== 4 || !dataset || commitResult || effectiveSampleCount <= 0) {
+    if (step !== 4 || !effectiveDatasetId || commitResult) {
+      return;
+    }
+    const targetCount =
+      sampleMode === 'random'
+        ? Math.min(sampleSize, preview?.valid_conversations ?? sampleSize)
+        : (preview?.valid_conversations ?? 0);
+    if (targetCount <= 0) {
       return;
     }
     let cancelled = false;
     setEstimating(true);
     const timer = setTimeout(async () => {
       try {
+      if (!cancelled) {
         const res = await estimateJob({
-          dataset_id: dataset.dataset_id,
+          dataset_id: effectiveDatasetId,
           sample_mode: 'random',
-          sample_size: effectiveSampleCount,
+          sample_size: targetCount,
           prompt_version: promptVersion,
           budget_cap: budgetCap,
+          max_stage: maxStage,
+          template: templateKey,
         });
         if (!cancelled) {
           setEstimate(res);
         }
+      }
       } catch {
         if (!cancelled) {
           setEstimate(null);
@@ -135,7 +154,7 @@ export default function ImportPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [step, dataset, commitResult, effectiveSampleCount, promptVersion, budgetCap]);
+  }, [step, effectiveDatasetId, commitResult, sampleMode, sampleSize, preview?.valid_conversations, promptVersion, budgetCap, maxStage, templateKey]);
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -360,7 +379,8 @@ export default function ImportPage() {
         name: `${dataset.name} · 意图分析`,
         prompt_version: promptVersion,
         budget_cap: budgetCap,
-        max_stage: 'evalgen',
+        template: templateKey,
+        max_stage: maxStage,
       });
       reset();
       router.push(`/jobs/${created.job_id}`);
@@ -937,8 +957,9 @@ export default function ImportPage() {
                       <button
                         type="button"
                         disabled={busy}
+                        aria-disabled={busy}
                         onClick={() => void handleStartAnalysis()}
-                        className="inline-flex h-9 items-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors duration-fast hover:bg-accent-hover disabled:opacity-50"
+                        className="inline-flex h-9 items-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse transition-colors duration-fast hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
                       >
                         {busy ? '正在启动...' : '立即发起打标分析'}
                       </button>
@@ -963,6 +984,71 @@ export default function ImportPage() {
                   </div>
                 ) : (
                   <div className="space-y-5">
+                    {/* 04 §4.2 前置 4 张 2×2 分析模板单选卡片 */}
+                    <div className="space-y-3 rounded-md border border-line bg-surface p-6">
+                      <div>
+                        <h3 className="text-base font-medium text-ink">这次分析想回答什么</h3>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          模板自动预置流水线截止阶段并联动预估费用与耗时，后续也可随时调整。
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {ANALYSIS_TEMPLATES.map((tpl) => {
+                          const active = templateKey === tpl.key;
+                          return (
+                            <button
+                              key={tpl.key}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                setTemplateKey(tpl.key);
+                                if (tpl.key !== 'custom') {
+                                  setMaxStage(tpl.maxStage);
+                                }
+                              }}
+                              className={`min-h-[96px] rounded-md border p-4 text-left transition-colors duration-fast ${
+                                active
+                                  ? 'border-accent bg-surface-selected'
+                                  : 'border-line bg-surface hover:border-line-strong'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-medium text-ink">{tpl.title}</span>
+                                <span
+                                  className={`h-2.5 w-2.5 rounded-full border ${
+                                    active
+                                      ? 'border-accent bg-accent'
+                                      : 'border-line-strong bg-surface'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <p className="mt-1.5 text-xs leading-5 text-ink-muted">{tpl.desc}</p>
+                              <p className="mt-1.5 text-2xs text-accent tabular-nums">
+                                {tpl.estimateHint}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {templateKey === 'custom' ? (
+                        <label className="block max-w-sm pt-2 text-xs font-medium text-ink">
+                          自定义截止阶段
+                          <select
+                            value={maxStage}
+                            onChange={(e) => setMaxStage(e.target.value as AnalysisMaxStage)}
+                            className="mt-1.5 h-9 w-full rounded-sm border border-line-strong bg-surface px-2.5 text-sm text-ink"
+                          >
+                            <option value="label">仅打标（label）</option>
+                            <option value="name">打标 + 聚类与命名（name）</option>
+                            <option value="score">含机会分与需求卡片（score）</option>
+                            <option value="evalgen">全流程含回归评测集（evalgen）</option>
+                          </select>
+                        </label>
+                      ) : null}
+                    </div>
+
                     <div className="space-y-4 rounded-md border border-line bg-surface p-6">
                       <div className="space-y-3">
                         <label className="flex cursor-pointer items-center gap-3 text-base text-ink">
@@ -1166,7 +1252,7 @@ export default function ImportPage() {
                   disabled={busy}
                   aria-disabled={busy}
                   onClick={() => void handleCommit()}
-                  className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:opacity-50"
+                  className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink transition-colors duration-fast hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   仅导入数据集
                 </button>

@@ -33,9 +33,13 @@ class JobEstimateRequest(BaseModel):
     dataset_id: str
     sample_mode: Literal["full", "random"] = "full"
     sample_size: int | None = Field(default=None, ge=1)
-    prompt_version: str = "v0.3"
+    prompt_version: str = "v0.5"
     budget_cap: float = Field(default=60.0, gt=0)
     provider: Literal["mock", "openai_compatible"] | None = None
+    max_stage: Literal["redact", "label", "embed", "cluster", "name", "score", "evalgen"] = (
+        "evalgen"
+    )
+    template: str = "full_report"
 
 
 class JobEstimateResponse(BaseModel):
@@ -115,6 +119,9 @@ class JobSummary(BaseModel):
     total_conversations: int = 0
     done_conversations: int = 0
     failed_conversations: int = 0
+    failure_rate: float | None = None
+    dsat_rate: float | None = None
+    duration_sec: int | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None

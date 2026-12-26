@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from app.ingest.mapping import IngestStats, MessageTransformer, ParsedConversation
@@ -51,6 +51,14 @@ def list_datasets(db: Session) -> list[Dataset]:
     """按创建时间倒序查询全部数据集。"""
     stmt = select(Dataset).order_by(Dataset.created_at.desc())
     return list(db.scalars(stmt).all())
+
+
+def count_committed_conversations_by_dataset(db: Session) -> dict[str, int]:
+    """按数据集聚合已落库会话数量（一次 GROUP BY 查询）。"""
+    stmt = select(Conversation.dataset_id, func.count(Conversation.id)).group_by(
+        Conversation.dataset_id
+    )
+    return {dataset_id: int(count) for dataset_id, count in db.execute(stmt).all()}
 
 
 def update_dataset_mapping(

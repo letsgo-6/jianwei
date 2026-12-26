@@ -130,6 +130,7 @@ export interface DatasetSummary {
   source_format: string;
   file_size: number;
   row_total: number;
+  committed_conversations: number;
   row_skipped: number;
   skip_reasons: Record<string, number>;
   sample_mode: string;

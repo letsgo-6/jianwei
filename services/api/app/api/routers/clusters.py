@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.jobs.overrides import apply_cluster_override
+from app.jobs.overrides import apply_cluster_override, revoke_cluster_override
 from app.query.clusters import (
     effective_tree,
     get_cluster_detail,
@@ -94,3 +94,16 @@ def post_cluster_override(
 ) -> EffectiveClusterTreeResponse:
     """新增重命名/合并/移动/排除修正记录并同步刷新 cluster_stats。"""
     return apply_cluster_override(db, job_id, payload)
+
+
+@router.delete(
+    "/{job_id}/clusters/overrides/{override_id}",
+    response_model=EffectiveClusterTreeResponse,
+)
+def delete_cluster_override(
+    job_id: str,
+    override_id: str,
+    db: DbSession,
+) -> EffectiveClusterTreeResponse:
+    """撤销指定人工叠加修正记录并重算物化 cluster_stats。"""
+    return revoke_cluster_override(db, job_id, override_id)

@@ -2,18 +2,57 @@
 
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, RefreshCw, RotateCcw, Undo2, X } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
-import { applyClusterOverride } from '@/lib/api/clusters';
+import {
+  applyClusterOverride,
+  deleteClusterOverride,
+  getEffectiveClusters,
+  type ClusterNodeRead,
+  type ClusterOverrideRead,
+  type EffectiveClusterTreeResponse,
+} from '@/lib/api/clusters';
 import {
   failureRateBin,
   getJobMap,
   type JobMapResponse,
   type MapClusterCard,
 } from '@/lib/api/insights';
+import { formatDateTime } from '@/lib/format';
 import { useJobProgressContext } from '@/lib/hooks/use-job-progress';
+
+interface UndoToastState {
+  message: string;
+  overrideIds: string[];
+}
+
+function describeOverride(
+  ov: ClusterOverrideRead,
+  labelById: Map<string, string>,
+): string {
+  const srcName = ov.source_cluster_id
+    ? (labelById.get(ov.source_cluster_id) ?? ov.source_cluster_id)
+    : '';
+  const dstName = ov.target_cluster_id
+    ? (labelById.get(ov.target_cluster_id) ?? ov.target_cluster_id)
+    : '';
+  if (ov.kind === 'rename') {
+    const nextName = String(ov.payload?.name ?? '').trim();
+    return `重命名「${srcName || dstName}」→「${nextName || '新名称'}」`;
+  }
+  if (ov.kind === 'merge') {
+    return `将「${srcName}」合并至「${dstName}」`;
+  }
+  if (ov.kind === 'exclude') {
+    return `已排除簇「${srcName}」`;
+  }
+  if (ov.conversation_id) {
+    return `移动会话 ${ov.conversation_id} 至「${dstName}」`;
+  }
+  return `调整簇「${srcName}」归属大类至「${dstName}」`;
+}
 
 function MapContent() {
   const params = useParams<{ jobId: string }>();
@@ -23,36 +62,145 @@ function MapContent() {
   const { job } = useJobProgressContext(jobId);
   const isDemo = Boolean(job?.is_demo || jobId === 'demo');
   const signalFilter = searchParams.get('signal');
+  const urlCat = searchParams.get('cat');
+  const urlShowOther = searchParams.get('show_other');
 
   const [data, setData] = useState<JobMapResponse | null>(null);
+  const [fullTree, setFullTree] = useState<EffectiveClusterTreeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeL2, setActiveL2] = useState<string>('ALL');
-  const [otherExpanded, setOtherExpanded] = useState(false);
+  const [otherExpanded, setOtherExpanded] = useState<boolean>(
+    urlShowOther === '1' || urlShowOther === 'true',
+  );
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
-  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const pushToast = useCallback((message: string, overrideIds: string[]) => {
+    setUndoToast({ message, overrideIds });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      toastTimerRef.current = null;
+    }, 6500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncMapUrl = useCallback((patch: { cat?: string | null; show_other?: boolean | null }) => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    if ('cat' in patch) {
+      if (!patch.cat || patch.cat === 'ALL') sp.delete('cat');
+      else sp.set('cat', patch.cat);
+    }
+    if ('show_other' in patch) {
+      if (patch.show_other) sp.set('show_other', '1');
+      else sp.delete('show_other');
+    }
+    const qs = sp.toString();
+    const targetUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    if (targetUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, '', targetUrl);
+    }
+  }, []);
 
   const loadMap = useCallback(async () => {
     if (!jobId) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await getJobMap(jobId, signalFilter);
-      setData(res);
+      const [mapRes, treeRes] = await Promise.all([
+        getJobMap(jobId, signalFilter),
+        getEffectiveClusters(jobId, true),
+      ]);
+      setData(mapRes);
+      setFullTree(treeRes);
+
+      if (urlCat) {
+        const matched = mapRes.level2.find((g) => g.id === urlCat || g.label === urlCat);
+        setActiveL2(matched ? matched.id : 'ALL');
+      } else {
+        setActiveL2('ALL');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '簇数据没能加载。');
     } finally {
       setLoading(false);
     }
-  }, [jobId, signalFilter]);
+  }, [jobId, signalFilter, urlCat]);
 
   useEffect(() => {
     void loadMap();
   }, [loadMap]);
+
+  useEffect(() => {
+    setOtherExpanded(urlShowOther === '1' || urlShowOther === 'true');
+  }, [urlShowOther]);
+
+  const labelById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!fullTree) return map;
+    for (const g of fullTree.level2) {
+      map.set(g.id, g.label);
+      for (const ch of g.children) {
+        map.set(ch.id, ch.label);
+      }
+    }
+    for (const ch of fullTree.other_bucket.children) {
+      map.set(ch.id, ch.label);
+    }
+    return map;
+  }, [fullTree]);
+
+  const overrides = useMemo(() => fullTree?.overrides ?? [], [fullTree]);
+
+  const excludedClusterEntries = useMemo(() => {
+    if (!fullTree) return [] as Array<{ node: ClusterNodeRead; overrideId: string | null }>;
+    const excludedSet = new Set(fullTree.excluded_cluster_ids);
+    const excludeOverrideByCluster = new Map<string, string>();
+    for (const ov of fullTree.overrides) {
+      if (ov.kind === 'exclude' && ov.source_cluster_id) {
+        excludeOverrideByCluster.set(ov.source_cluster_id, ov.id);
+      }
+    }
+    const found: Array<{ node: ClusterNodeRead; overrideId: string | null }> = [];
+    const seen = new Set<string>();
+    for (const g of fullTree.level2) {
+      if (excludedSet.has(g.id) && !seen.has(g.id)) {
+        seen.add(g.id);
+        found.push({ node: g, overrideId: excludeOverrideByCluster.get(g.id) ?? null });
+      }
+      for (const ch of g.children) {
+        if ((ch.excluded || excludedSet.has(ch.id)) && !seen.has(ch.id)) {
+          seen.add(ch.id);
+          found.push({ node: ch, overrideId: excludeOverrideByCluster.get(ch.id) ?? null });
+        }
+      }
+    }
+    for (const ch of fullTree.other_bucket.children) {
+      if ((ch.excluded || excludedSet.has(ch.id)) && !seen.has(ch.id)) {
+        seen.add(ch.id);
+        found.push({ node: ch, overrideId: excludeOverrideByCluster.get(ch.id) ?? null });
+      }
+    }
+    return found;
+  }, [fullTree]);
 
   const visibleCards: MapClusterCard[] = useMemo(() => {
     if (!data) return [];
@@ -69,25 +217,40 @@ function MapContent() {
     );
   };
 
+  const handleSelectL2 = (groupId: string, groupLabel?: string) => {
+    setActiveL2(groupId);
+    syncMapUrl({ cat: groupId === 'ALL' ? null : (groupLabel ?? groupId) });
+  };
+
+  const handleToggleOther = () => {
+    setOtherExpanded((prev) => {
+      const next = !prev;
+      syncMapUrl({ show_other: next });
+      return next;
+    });
+  };
+
   const handleRenameSubmit = async (clusterId: string) => {
     const trimmed = renameDraft.trim();
     if (!trimmed) {
       setRenamingId(null);
       return;
     }
+    const prevIds = new Set(overrides.map((o) => o.id));
     setActionBusy(true);
-    setActionMsg(null);
+    setActionError(null);
     try {
-      await applyClusterOverride(jobId, {
+      const updated = await applyClusterOverride(jobId, {
         kind: 'rename',
         source_cluster_id: clusterId,
         payload: { name: trimmed },
       });
+      const addedIds = updated.overrides.filter((o) => !prevIds.has(o.id)).map((o) => o.id);
       setRenamingId(null);
-      setActionMsg(`已重命名为「${trimmed}」，看板与统计同步更新。`);
       await loadMap();
+      pushToast(`已重命名为「${trimmed}」`, addedIds);
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : '重命名失败');
+      setActionError(err instanceof Error ? err.message : '重命名失败');
     } finally {
       setActionBusy(false);
     }
@@ -96,39 +259,65 @@ function MapContent() {
   const handleMergeSelected = async () => {
     if (selectedIds.length < 2) return;
     const [targetId, ...sources] = selectedIds;
+    const prevIds = new Set(overrides.map((o) => o.id));
     setActionBusy(true);
-    setActionMsg(null);
+    setActionError(null);
     try {
+      let latestOverrides: ClusterOverrideRead[] = [];
       for (const srcId of sources) {
-        await applyClusterOverride(jobId, {
+        const updated = await applyClusterOverride(jobId, {
           kind: 'merge',
           source_cluster_id: srcId,
           target_cluster_id: targetId,
         });
+        latestOverrides = updated.overrides;
       }
+      const addedIds = latestOverrides.filter((o) => !prevIds.has(o.id)).map((o) => o.id);
       setSelectedIds([]);
-      setActionMsg(`已合并 ${sources.length + 1} 个簇并刷新占比与失败率。`);
       await loadMap();
+      pushToast(`已合并 ${sources.length + 1} 个簇并刷新统计`, addedIds);
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : '合并操作失败');
+      setActionError(err instanceof Error ? err.message : '合并操作失败');
     } finally {
       setActionBusy(false);
     }
   };
 
   const handleExclude = async (cluster: MapClusterCard) => {
+    const prevIds = new Set(overrides.map((o) => o.id));
     setActionBusy(true);
-    setActionMsg(null);
+    setActionError(null);
     try {
-      await applyClusterOverride(jobId, {
+      const updated = await applyClusterOverride(jobId, {
         kind: 'exclude',
         source_cluster_id: cluster.id,
       });
+      const addedIds = updated.overrides.filter((o) => !prevIds.has(o.id)).map((o) => o.id);
       setSelectedIds((prev) => prev.filter((id) => id !== cluster.id));
-      setActionMsg(`已将「${cluster.label}」移出主地图视图。`);
       await loadMap();
+      pushToast(`已将「${cluster.label}」移出主地图`, addedIds);
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : '排除失败');
+      setActionError(err instanceof Error ? err.message : '排除失败');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRevokeOverrides = async (overrideIds: string[], toastLabel?: string) => {
+    if (overrideIds.length === 0) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      for (const oid of [...overrideIds].reverse()) {
+        await deleteClusterOverride(jobId, oid);
+      }
+      setUndoToast(null);
+      await loadMap();
+      if (toastLabel) {
+        pushToast(toastLabel, []);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '撤销干预记录失败');
     } finally {
       setActionBusy(false);
     }
@@ -140,7 +329,10 @@ function MapContent() {
         <div className="h-12 w-80 rounded-sm bg-surface-sunken" />
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-[268px] rounded-md border border-line bg-surface p-5 space-y-3">
+            <div
+              key={idx}
+              className="h-[268px] space-y-3 rounded-md border border-line bg-surface p-5"
+            >
               <div className="h-4 w-40 rounded-sm bg-surface-sunken" />
               <div className="h-3 w-56 rounded-sm bg-surface-sunken" />
             </div>
@@ -189,7 +381,22 @@ function MapContent() {
           </div>
 
           {!isDemo ? (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((prev) => !prev)}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-sm border px-3.5 text-xs font-medium transition-colors tabular-nums ${
+                  historyOpen || overrides.length > 0
+                    ? 'border-line-strong bg-surface text-ink hover:bg-surface-hover'
+                    : 'border-line bg-surface text-ink-muted hover:text-ink'
+                }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  已调整记录 / 已排除簇（{overrides.length}）
+                </span>
+              </button>
+
               {selectedIds.length > 0 ? (
                 <span className="text-xs text-ink-muted tabular-nums">
                   已选 {selectedIds.length} 簇（首个为合并目标）
@@ -198,10 +405,11 @@ function MapContent() {
               <button
                 type="button"
                 disabled={selectedIds.length < 2 || actionBusy}
+                aria-disabled={selectedIds.length < 2 || actionBusy}
                 onClick={() => void handleMergeSelected()}
                 className={`inline-flex h-9 items-center rounded-sm border px-4 text-sm font-medium transition-colors ${
                   selectedIds.length < 2 || actionBusy
-                    ? 'border-line bg-surface-sunken text-ink-disabled'
+                    ? 'cursor-not-allowed border-line bg-surface-sunken text-ink-disabled'
                     : 'border-line-strong bg-surface text-ink hover:bg-surface-hover'
                 }`}
               >
@@ -209,28 +417,149 @@ function MapContent() {
               </button>
             </div>
           ) : (
-            <span className="text-xs text-ink-muted">示例报告 · 只读</span>
+            <div className="flex items-center gap-3">
+              {overrides.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen((prev) => !prev)}
+                  className="text-xs text-ink-muted hover:text-ink hover:underline tabular-nums"
+                >
+                  已调整记录（{overrides.length}）
+                </button>
+              ) : null}
+              <span className="text-xs text-ink-muted">示例报告 · 只读</span>
+            </div>
           )}
         </div>
 
         {/* 视觉焦点：确定性模板 20px 衬线导语 */}
         <p className="font-display text-lg text-ink tabular-nums">{data.headline}</p>
-        {actionMsg ? <p className="text-xs text-accent">{actionMsg}</p> : null}
+        {actionError ? <p className="text-xs text-danger">{actionError}</p> : null}
       </header>
+
+      {/* 可展开叠加层恢复抽屉 */}
+      {historyOpen ? (
+        <section
+          aria-label="叠加层调整记录与恢复抽屉"
+          className="space-y-4 rounded-md border border-line-strong bg-surface p-5 shadow-popover"
+        >
+          <div className="flex items-center justify-between border-b border-line pb-3">
+            <div>
+              <h3 className="text-sm font-semi text-ink">
+                叠加层调整记录与已排除簇（非破坏性，可随时撤销恢复）
+              </h3>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                撤销后系统将立即重算并刷新看板与机会排序。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(false)}
+              aria-label="关闭恢复抽屉"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {excludedClusterEntries.length > 0 ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-ink">
+                已排除簇（{excludedClusterEntries.length}）
+              </div>
+              <ul className="divide-y divide-line rounded-sm border border-line bg-surface-sunken">
+                {excludedClusterEntries.map(({ node, overrideId }) => (
+                  <li
+                    key={node.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium text-ink">{node.label}</span>
+                      <span className="ml-2 text-ink-muted tabular-nums">
+                        {node.size} 条 · 失败率 {(node.failure_rate * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                    {!isDemo && overrideId ? (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-disabled={actionBusy}
+                        onClick={() =>
+                          void handleRevokeOverrides(
+                            [overrideId],
+                            `已恢复「${node.label}」至主地图`,
+                          )
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-sm border border-line-strong bg-surface px-2.5 font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
+                      >
+                        <Undo2 className="h-3 w-3" aria-hidden="true" />
+                        恢复
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-ink">
+              全部叠加记录（{overrides.length}）
+            </div>
+            {overrides.length === 0 ? (
+              <p className="rounded-sm border border-line bg-surface-sunken px-3.5 py-4 text-xs text-ink-muted">
+                当前还没有人工重命名、合并或排除记录。
+              </p>
+            ) : (
+              <ul className="divide-y divide-line rounded-sm border border-line bg-surface">
+                {[...overrides].reverse().map((ov) => (
+                  <li
+                    key={ov.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium text-ink">
+                        {describeOverride(ov, labelById)}
+                      </span>
+                      <span className="ml-2 font-mono text-2xs text-ink-muted tabular-nums">
+                        {formatDateTime(ov.created_at)}
+                      </span>
+                    </div>
+                    {!isDemo ? (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-disabled={actionBusy}
+                        onClick={() =>
+                          void handleRevokeOverrides([ov.id], '已撤销一条叠加干预记录')
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-sm border border-line-strong bg-surface px-2.5 font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
+                      >
+                        <Undo2 className="h-3 w-3" aria-hidden="true" />
+                        撤销
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      ) : null}
 
       {/* 48px 横向大类 chip 栏 */}
       <div className="flex h-12 items-center gap-2 overflow-x-auto pb-1">
         <button
           type="button"
-          onClick={() => setActiveL2('ALL')}
+          onClick={() => handleSelectL2('ALL')}
           className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm px-3 text-sm transition-colors ${
             activeL2 === 'ALL'
-              ? 'bg-ink text-ink-inverse font-medium'
+              ? 'bg-ink font-medium text-ink-inverse'
               : 'border border-line-strong bg-surface text-ink hover:bg-surface-hover'
           }`}
         >
           <span>全部大类</span>
-          <span className="text-xs opacity-80 tabular-nums">{data.level2.length}</span>
+          <span className="text-xs tabular-nums">{data.level2.length}</span>
         </button>
 
         {data.level2.map((group) => {
@@ -239,20 +568,22 @@ function MapContent() {
             <button
               key={group.id}
               type="button"
-              onClick={() => setActiveL2(group.id)}
+              onClick={() => handleSelectL2(group.id, group.label)}
               className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-sm px-3 text-sm transition-colors ${
                 active
-                  ? 'bg-ink text-ink-inverse font-medium'
+                  ? 'bg-ink font-medium text-ink-inverse'
                   : 'border border-line-strong bg-surface text-ink hover:bg-surface-hover'
               }`}
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: active ? '#FAF9F6' : failureRateBin(group.failure_rate).color }}
+                style={{
+                  backgroundColor: active ? '#FAF9F6' : failureRateBin(group.failure_rate).color,
+                }}
                 aria-hidden="true"
               />
               <span>{group.label}</span>
-              <span className="text-xs opacity-80 tabular-nums">{group.size}</span>
+              <span className="text-xs tabular-nums">{group.size}</span>
             </button>
           );
         })}
@@ -271,7 +602,10 @@ function MapContent() {
             data.other_clusters.length > 0 ? (
               <button
                 type="button"
-                onClick={() => setOtherExpanded(true)}
+                onClick={() => {
+                  setOtherExpanded(true);
+                  syncMapUrl({ show_other: true });
+                }}
                 className="inline-flex h-9 items-center rounded-sm border border-line-strong bg-surface px-4 text-sm font-medium text-ink hover:bg-surface-hover"
               >
                 展开其他长尾簇
@@ -406,10 +740,10 @@ function MapContent() {
       {/* 底部 44px 「其他」长尾簇可展开折叠行 */}
       {data.other_clusters.length > 0 ? (
         <section className="rounded-md border border-line bg-surface">
-          <div className="flex h-11 items-center justify-between px-4">
+          <div className="flex h-row-compact items-center justify-between px-4">
             <button
               type="button"
-              onClick={() => setOtherExpanded((prev) => !prev)}
+              onClick={handleToggleOther}
               className="flex items-center gap-2 text-sm text-ink hover:text-accent"
             >
               {otherExpanded ? (
@@ -432,7 +766,7 @@ function MapContent() {
               </Link>
               <button
                 type="button"
-                onClick={() => setOtherExpanded((prev) => !prev)}
+                onClick={handleToggleOther}
                 className="text-ink-muted hover:text-ink"
               >
                 {otherExpanded ? '收起' : '展开'}
@@ -463,15 +797,33 @@ function MapContent() {
           ) : null}
         </section>
       ) : null}
+
+      {/* 右下角撤销 Toast（04 §5.13） */}
+      {undoToast ? (
+        <div
+          role="status"
+          className="fixed bottom-6 right-6 z-toast flex w-[360px] max-w-[calc(100vw-32px)] items-center justify-between gap-3 rounded-sm bg-ink px-4 py-3 text-sm text-ink-inverse shadow-popover"
+        >
+          <span className="min-w-0 truncate">{undoToast.message}</span>
+          {undoToast.overrideIds.length > 0 && !isDemo ? (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => void handleRevokeOverrides(undoToast.overrideIds)}
+              className="shrink-0 font-medium text-ink-inverse underline hover:text-surface-selected"
+            >
+              撤销
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export default function JobMapPage() {
   return (
-    <Suspense
-      fallback={<div className="h-64 rounded-sm bg-surface-sunken" />}
-    >
+    <Suspense fallback={<div className="h-64 rounded-sm bg-surface-sunken" />}>
       <MapContent />
     </Suspense>
   );

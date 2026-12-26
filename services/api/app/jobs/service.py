@@ -7,13 +7,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.core.metrics import compute_failure_rate
 from app.jobs.estimator import estimate_job_cost_and_duration, resolve_prompt_fingerprint
 from app.jobs.guards import ensure_job_writable
 from app.jobs.progress import progress_tracker
 from app.jobs.queue import enqueue_job
 from app.jobs.stages import PIPELINE_STAGES, STAGE_LABELS
 from app.models.dataset import Conversation, Dataset, Message
-from app.models.job import Job, JobStage, LabelTask
+from app.models.job import Job, JobStage, Label, LabelTask
 from app.privacy.boundary import prepare_for_llm
 from app.privacy.settings_service import get_clustering_config, get_model_routing, get_pricing
 from app.schemas.jobs import (
@@ -109,7 +110,39 @@ def estimate_job(db: Session, payload: JobEstimateRequest) -> JobEstimateRespons
         target_count,
         model=model_name,
         pricing=pricing,
+        max_stage=payload.max_stage,
+        template=payload.template,
     )
+
+    fixed_cost = 0.0
+    if target_count >= 10:
+        if payload.max_stage == "name":
+            fixed_cost = 0.02
+        elif payload.template == "eval_only":
+            fixed_cost = 0.035
+        elif payload.max_stage == "evalgen":
+            fixed_cost = 0.05
+    label_cost = round(max(0.0, total_cost - fixed_cost), 4)
+    breakdown = [
+        EstimateBreakdownItem(
+            stage="label",
+            label="打标（含 10% 重试冗余）",
+            model=model_name,
+            estimated_cost=label_cost,
+        )
+    ]
+    extra_cost = round(max(0.0, total_cost - label_cost), 4)
+    if extra_cost > 0:
+        breakdown.append(
+            EstimateBreakdownItem(
+                stage="downstream",
+                label="聚类命名 / 机会排序 / 评测出题"
+                if payload.template != "eval_only"
+                else "聚类命名 / 评测用例生成",
+                model=routing.strong,
+                estimated_cost=extra_cost,
+            )
+        )
 
     return JobEstimateResponse(
         dataset_id=dataset.id,
@@ -120,14 +153,7 @@ def estimate_job(db: Session, payload: JobEstimateRequest) -> JobEstimateRespons
         duration_sec=duration_sec,
         model=model_name,
         prompt_version=prompt_fingerprint,
-        breakdown=[
-            EstimateBreakdownItem(
-                stage="label",
-                label="打标（含 10% 重试冗余）",
-                model=model_name,
-                estimated_cost=total_cost,
-            )
-        ],
+        breakdown=breakdown,
     )
 
 
@@ -156,6 +182,8 @@ async def create_and_start_job(db: Session, payload: JobCreateRequest) -> JobCre
             prompt_version=payload.prompt_version,
             budget_cap=payload.budget_cap,
             provider=payload.provider,
+            max_stage=payload.max_stage,
+            template=payload.template,
         ),
     )
 
@@ -211,14 +239,52 @@ def list_all_jobs(db: Session) -> JobListResponse:
     ds_names = {d.id: d.name for d in db.scalars(select(Dataset)).all()}
     job_ids = [j.id for j in rows]
     label_stages: dict[str, JobStage] = {}
+    stage_spans: dict[str, list[tuple[object, object]]] = {}
+    outcome_counts: dict[str, dict[str, int]] = {}
     if job_ids:
         for st in db.scalars(
-            select(JobStage).where(JobStage.job_id.in_(job_ids), JobStage.stage_key == "label")
+            select(JobStage).where(JobStage.job_id.in_(job_ids))
         ).all():
-            label_stages[st.job_id] = st
+            if st.stage_key == "label":
+                label_stages[st.job_id] = st
+            if st.started_at and st.finished_at:
+                stage_spans.setdefault(st.job_id, []).append((st.started_at, st.finished_at))
+
+        for jid, outcome, cnt in db.execute(
+            select(Label.job_id, Label.outcome, func.count())
+            .where(Label.job_id.in_(job_ids))
+            .group_by(Label.job_id, Label.outcome)
+        ).all():
+            bucket = outcome_counts.setdefault(jid, {"total": 0, "failed": 0, "partial": 0})
+            n = int(cnt)
+            bucket["total"] += n
+            if outcome == "失败":
+                bucket["failed"] += n
+            elif outcome == "部分成功":
+                bucket["partial"] += n
+
     items: list[JobSummary] = []
     for job in rows:
         label_stage = label_stages.get(job.id)
+        oc = outcome_counts.get(job.id)
+        fail_rate = (
+            compute_failure_rate(oc["failed"], oc["partial"], oc["total"])
+            if (oc and oc["total"] > 0)
+            else None
+        )
+        duration_sec: int | None = None
+        if job.started_at and job.finished_at:
+            diff = (job.finished_at - job.started_at).total_seconds()
+            if diff >= 0:
+                duration_sec = max(1, int(round(diff)))
+        elif job.id in stage_spans:
+            starts = [s for s, _ in stage_spans[job.id]]
+            ends = [e for _, e in stage_spans[job.id]]
+            if starts and ends:
+                diff = (max(ends) - min(starts)).total_seconds()  # type: ignore[operator]
+                if diff >= 0:
+                    duration_sec = max(1, int(round(diff)))
+
         items.append(
             JobSummary(
                 id=job.id,
@@ -234,6 +300,8 @@ def list_all_jobs(db: Session) -> JobListResponse:
                 total_conversations=label_stage.total if label_stage else 0,
                 done_conversations=label_stage.done if label_stage else 0,
                 failed_conversations=label_stage.failed if label_stage else 0,
+                failure_rate=fail_rate,
+                duration_sec=duration_sec,
                 created_at=job.created_at,
                 started_at=job.started_at,
                 finished_at=job.finished_at,

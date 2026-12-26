@@ -77,6 +77,22 @@ export function EvalCasePane({
   const [dupsExpanded, setDupsExpanded] = useState(false);
 
   const firstInputRef = useRef<HTMLInputElement | null>(null);
+  const rejectContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!rejectOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        rejectContainerRef.current &&
+        e.target instanceof Node &&
+        !rejectContainerRef.current.contains(e.target)
+      ) {
+        onToggleReject(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [onToggleReject, rejectOpen]);
 
   useEffect(() => {
     setMustDraft(evalCase.rubric.must);
@@ -133,20 +149,22 @@ export function EvalCasePane({
                 <button
                   type="button"
                   disabled={submitting}
+                  aria-disabled={submitting}
                   onClick={onStartEdit}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   编辑 <kbd className="font-mono text-[11px] text-ink-muted">E</kbd>
                 </button>
               ) : null}
 
-              <div className="relative">
+              <div className="relative" ref={rejectContainerRef}>
                 <button
                   type="button"
                   disabled={submitting}
+                  aria-disabled={submitting}
                   onClick={() => onToggleReject(!rejectOpen)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:border-danger hover:text-danger disabled:opacity-50"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:border-danger hover:text-danger disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   驳回 <kbd className="font-mono text-[11px] text-ink-muted">X</kbd>
@@ -156,7 +174,7 @@ export function EvalCasePane({
                   <div
                     role="dialog"
                     aria-label="选择驳回原因"
-                    className="absolute right-0 top-10 z-20 w-[260px] rounded-sm border border-line-strong bg-surface p-2"
+                    className="absolute right-0 top-10 z-popover w-[260px] rounded-sm border border-line-strong bg-surface p-2 shadow-popover"
                   >
                     <div className="px-2 py-1 text-xs font-medium text-ink-muted">
                       选择驳回原因（按 1–4 直选）
@@ -183,11 +201,12 @@ export function EvalCasePane({
                 type="button"
                 data-autofocus="true"
                 disabled={submitting}
+                aria-disabled={submitting}
                 onClick={onConfirmAndNext}
-                className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-accent px-3.5 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-sm bg-accent px-3.5 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                确认并下一条 <kbd className="font-mono text-[11px] opacity-80">↵</kbd>
+                确认并下一条 <kbd className="font-mono text-[11px]">↵</kbd>
               </button>
             </>
           )}
@@ -232,7 +251,7 @@ export function EvalCasePane({
       <section className="space-y-5 border-t border-line pt-5">
         <div>
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink">必须做到</h2>
+            <h2 className="text-sm font-semi text-ink">必须做到</h2>
             {editing ? (
               <button
                 type="button"
@@ -288,7 +307,7 @@ export function EvalCasePane({
 
         <div>
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink">不得做到</h2>
+            <h2 className="text-sm font-semi text-ink">不得做到</h2>
             {editing ? (
               <button
                 type="button"
@@ -350,8 +369,9 @@ export function EvalCasePane({
               <button
                 type="button"
                 disabled={submitting}
+                aria-disabled={submitting}
                 onClick={() => void handleSave()}
-                className="inline-flex h-8 items-center rounded-sm bg-accent px-3.5 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-sm bg-accent px-3.5 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 保存 Rubric 并确认
               </button>

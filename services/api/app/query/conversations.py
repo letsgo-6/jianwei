@@ -1,6 +1,6 @@
 """L3 单条会话原文、evidence 字符偏移定位与同簇上下文导航只读查询。"""
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -18,6 +18,8 @@ from app.schemas.insights import (
     ConversationDetailResponse,
     ConversationLabelRead,
     ConversationMessageRead,
+    ConversationSearchItem,
+    ConversationSearchResponse,
     OverviewRedactionRule,
 )
 
@@ -260,3 +262,103 @@ def get_conversation_detail(
         prev_conversation_id=prev_cid,
         next_conversation_id=next_cid,
     )
+
+
+def _escape_like(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_conversations(
+    db: Session,
+    q: str,
+    *,
+    job_id: str | None = None,
+    limit: int = 5,
+) -> ConversationSearchResponse:
+    """按会话 ID / source_id / 打标摘要检索脱敏会话，支撑 ⌘K 全局命令面板。"""
+    cleaned = (q or "").strip()[:80]
+    safe_limit = max(1, min(10, int(limit)))
+    if not cleaned:
+        return ConversationSearchResponse(items=[])
+
+    pattern = f"%{_escape_like(cleaned)}%"
+    items: list[ConversationSearchItem] = []
+    seen: set[str] = set()
+
+    # 1. 优先匹配打标摘要或来源 ID（若指定 job_id 则限定任务范围）
+    lbl_stmt = (
+        select(
+            Label.conversation_id,
+            Conversation.source_id,
+            Label.job_id,
+            Label.task_summary,
+            Label.outcome,
+        )
+        .join(Conversation, Conversation.id == Label.conversation_id)
+        .where(
+            or_(
+                Conversation.id.ilike(pattern, escape="\\"),
+                Conversation.source_id.ilike(pattern, escape="\\"),
+                Label.task_summary.ilike(pattern, escape="\\"),
+            )
+        )
+    )
+    if job_id:
+        lbl_stmt = lbl_stmt.where(Label.job_id == job_id)
+    lbl_stmt = lbl_stmt.order_by(Label.created_at.desc()).limit(safe_limit)
+
+    for conv_id, src_id, lbl_job_id, summary, outcome in db.execute(lbl_stmt).all():
+        if conv_id in seen:
+            continue
+        seen.add(conv_id)
+        items.append(
+            ConversationSearchItem(
+                conversation_id=conv_id,
+                source_id=src_id,
+                job_id=lbl_job_id,
+                task_summary=summary or "",
+                outcome=outcome,
+            )
+        )
+
+    # 2. 若未满上限，补充匹配尚无打标记录的会话 ID / source_id
+    if len(items) < safe_limit:
+        rem = safe_limit - len(items)
+        conv_stmt = (
+            select(Conversation.id, Conversation.source_id)
+            .where(
+                or_(
+                    Conversation.id.ilike(pattern, escape="\\"),
+                    Conversation.source_id.ilike(pattern, escape="\\"),
+                )
+            )
+            .order_by(Conversation.created_at.desc())
+            .limit(rem + len(seen))
+        )
+        extra_convs = [
+            (cid, sid)
+            for cid, sid in db.execute(conv_stmt).all()
+            if cid not in seen
+        ][:rem]
+        if extra_convs:
+            extra_ids = [cid for cid, _ in extra_convs]
+            first_msgs: dict[str, str] = {}
+            for m in db.scalars(
+                select(Message)
+                .where(Message.conversation_id.in_(extra_ids))
+                .order_by(Message.conversation_id.asc(), Message.turn.asc())
+            ).all():
+                if m.conversation_id not in first_msgs and m.content:
+                    first_msgs[m.conversation_id] = m.content[:48]
+            for cid, sid in extra_convs:
+                items.append(
+                    ConversationSearchItem(
+                        conversation_id=cid,
+                        source_id=sid,
+                        job_id=job_id,
+                        task_summary=first_msgs.get(cid, ""),
+                        outcome=None,
+                    )
+                )
+
+    return ConversationSearchResponse(items=items)

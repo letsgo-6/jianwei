@@ -1,9 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 
 import { HeatmapChart } from '@/components/charts/heatmap-chart';
 import { SignalBarChart } from '@/components/charts/signal-bar-chart';
@@ -18,8 +18,9 @@ const FOUR_QUESTIONS = [
   { num: '04', label: '怎么防复发', targetId: 'sec-next-actions' },
 ] as const;
 
-export default function JobOverviewPage() {
+function JobOverviewContent() {
   const params = useParams<{ jobId: string }>();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const jobId = params?.jobId ?? '';
 
@@ -27,9 +28,30 @@ export default function JobOverviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeAnchor, setActiveAnchor] = useState<string>('01');
-  const [showTable, setShowTable] = useState(false);
+  const [showTable, setShowTable] = useState<boolean>(searchParams.get('view') === 'table');
   const [highlightedBin, setHighlightedBin] = useState<number | null>(null);
   const [focusedL2Id, setFocusedL2Id] = useState<string | null>(null);
+  const [zoomedL2Id, setZoomedL2Id] = useState<string | null>(null);
+  const [zoomTarget, setZoomTarget] = useState<{ clusterId: string; nonce: number } | null>(null);
+
+  useEffect(() => {
+    setShowTable(searchParams.get('view') === 'table');
+  }, [searchParams]);
+
+  const toggleTableView = useCallback(() => {
+    setShowTable((prev) => !prev);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const hasTable = sp.get('view') === 'table';
+    if (hasTable === showTable) return;
+    if (showTable) sp.set('view', 'table');
+    else sp.delete('view');
+    const qs = sp.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+  }, [showTable]);
 
   const loadOverview = useCallback(async () => {
     if (!jobId) return;
@@ -85,10 +107,7 @@ export default function JobOverviewPage() {
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             重试
           </button>
-          <Link
-            href={`/jobs/${jobId}`}
-            className="text-xs font-medium text-ink underline"
-          >
+          <Link href={`/jobs/${jobId}`} className="text-xs font-medium text-ink underline">
             查看运行监控 →
           </Link>
         </div>
@@ -98,6 +117,14 @@ export default function JobOverviewPage() {
 
   const { totals, kpis, map, heatmap, signals, redactions, data_quality } = data;
   const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+  const handleCategoryRowClick = (groupId: string, hasChildren: boolean) => {
+    if (!showTable && hasChildren && zoomedL2Id !== groupId) {
+      setZoomTarget({ clusterId: groupId, nonce: Date.now() });
+      return;
+    }
+    router.push(`/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(groupId)}`);
+  };
 
   return (
     <div className="space-y-8">
@@ -119,22 +146,22 @@ export default function JobOverviewPage() {
         <div className="flex shrink-0 items-center gap-4 text-sm">
           <button
             type="button"
-            onClick={() => setShowTable((prev) => !prev)}
+            onClick={toggleTableView}
             className="text-ink-muted transition-colors hover:text-ink hover:underline"
           >
             {showTable ? '切换图表视图' : '全部表格视图'}
           </button>
-          <Link
-            href={`/jobs/${jobId}/map`}
-            className="font-medium text-accent hover:underline"
-          >
+          <Link href={`/jobs/${jobId}/map`} className="font-medium text-accent hover:underline">
             展开簇卡片地图 →
           </Link>
         </div>
       </header>
 
       {/* 44px 四问结构锚点条（无背景无下划线） */}
-      <nav aria-label="报告四问锚点" className="flex h-11 flex-wrap items-center gap-8 border-b border-line">
+      <nav
+        aria-label="报告四问锚点"
+        className="flex h-11 flex-wrap items-center gap-8 border-b border-line"
+      >
         {FOUR_QUESTIONS.map((q) => {
           const active = activeAnchor === q.num;
           return (
@@ -188,7 +215,7 @@ export default function JobOverviewPage() {
         </div>
       </section>
 
-      {/* 01 在做什么：8 列 Treemap + 4 列键盘可达大类索引清单 */}
+      {/* 01 在做什么：8 列 Treemap + 4 列键盘可达大类索引清单（高度对齐零裁切） */}
       <section
         id="sec-intent-map"
         style={{ scrollMarginTop: '100px' }}
@@ -199,49 +226,52 @@ export default function JobOverviewPage() {
             jobId={jobId}
             mapData={map}
             showTable={showTable}
-            onToggleTable={() => setShowTable((prev) => !prev)}
+            onToggleTable={toggleTableView}
             highlightedBin={highlightedBin}
             onHighlightBin={setHighlightedBin}
             focusedL2Id={focusedL2Id}
+            zoomTarget={zoomTarget}
+            onZoomChange={setZoomedL2Id}
           />
         </div>
 
         <aside className="lg:col-span-4 lg:pt-12">
           <div className="flex h-8 items-center justify-between text-xs text-ink-muted">
-            <span>意图大类清单（Tab 选中，Enter 下钻）</span>
+            <span>意图大类清单（单击展开，再点下钻）</span>
             <span className="tabular-nums">{map.level2.length} 类</span>
           </div>
-          <div className="mt-1 max-h-[388px] divide-y divide-line overflow-y-auto border-y border-line">
+          <div className="mt-1 max-h-[456px] divide-y divide-line overflow-y-auto border-y border-line">
             {map.level2.length === 0 ? (
               <div className="py-6 text-xs text-ink-muted">暂无大类分组</div>
             ) : (
-              map.level2.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onMouseEnter={() => setFocusedL2Id(g.id)}
-                  onMouseLeave={() => setFocusedL2Id(null)}
-                  onFocus={() => setFocusedL2Id(g.id)}
-                  onBlur={() => setFocusedL2Id(null)}
-                  onClick={() =>
-                    router.push(
-                      `/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(g.id)}`,
-                    )
-                  }
-                  className="flex w-full items-center justify-between gap-3 px-2 py-2.5 text-left transition-colors hover:bg-surface-hover focus-visible:bg-surface-selected focus-visible:outline-none"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-ink">{g.label}</div>
-                    <div className="mt-0.5 text-xs text-ink-muted tabular-nums">
-                      {g.size.toLocaleString('zh-CN')} 条 · {g.children.length} 个细分簇
+              map.level2.map((g) => {
+                const isZoomed = zoomedL2Id === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onMouseEnter={() => setFocusedL2Id(g.id)}
+                    onMouseLeave={() => setFocusedL2Id(null)}
+                    onFocus={() => setFocusedL2Id(g.id)}
+                    onBlur={() => setFocusedL2Id(null)}
+                    onClick={() => handleCategoryRowClick(g.id, g.children.length > 0)}
+                    className={`flex w-full items-center justify-between gap-3 px-2 py-2 text-left transition-colors focus-visible:bg-surface-selected focus-visible:outline-none ${
+                      isZoomed ? 'bg-surface-selected' : 'hover:bg-surface-hover'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-ink">{g.label}</div>
+                      <div className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                        {g.size.toLocaleString('zh-CN')} 条 · {g.children.length} 个细分簇
+                      </div>
                     </div>
-                  </div>
-                  <div className="shrink-0 text-right text-xs tabular-nums">
-                    <div className="font-medium text-ink">{pct(g.share)}</div>
-                    <div className="text-ink-muted">失败 {pct(g.failure_rate)}</div>
-                  </div>
-                </button>
-              ))
+                    <div className="shrink-0 text-right text-xs tabular-nums">
+                      <div className="font-medium text-ink">{pct(g.share)}</div>
+                      <div className="text-ink-muted">失败 {pct(g.failure_rate)}</div>
+                    </div>
+                  </button>
+                );
+              })
             )}
             {map.other_size > 0 ? (
               <button
@@ -249,7 +279,7 @@ export default function JobOverviewPage() {
                 onClick={() =>
                   router.push(`/jobs/${encodeURIComponent(jobId)}/clusters/__other__`)
                 }
-                className="flex w-full items-center justify-between gap-3 px-2 py-2.5 text-left transition-colors hover:bg-surface-hover"
+                className="flex w-full items-center justify-between gap-3 px-2 py-2 text-left transition-colors hover:bg-surface-hover"
               >
                 <div className="min-w-0">
                   <div className="truncate text-sm text-ink-muted">其他（长尾折叠）</div>
@@ -277,7 +307,7 @@ export default function JobOverviewPage() {
             jobId={jobId}
             heatmap={heatmap}
             showTable={showTable}
-            onToggleTable={() => setShowTable((prev) => !prev)}
+            onToggleTable={toggleTableView}
           />
         </div>
         <div className="lg:col-span-4">
@@ -301,10 +331,7 @@ export default function JobOverviewPage() {
           >
             03 机会排序与需求卡片 →
           </Link>
-          <Link
-            href={`/jobs/${jobId}/evals`}
-            className="font-medium text-accent hover:underline"
-          >
+          <Link href={`/jobs/${jobId}/evals`} className="font-medium text-accent hover:underline">
             04 回归评测集工作台 →
           </Link>
         </div>
@@ -326,5 +353,19 @@ export default function JobOverviewPage() {
         </Link>
       </footer>
     </div>
+  );
+}
+
+export default function JobOverviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-[420px] items-center justify-center rounded-sm bg-surface-sunken text-xs text-ink-muted">
+          正在绘制意图地图…
+        </div>
+      }
+    >
+      <JobOverviewContent />
+    </Suspense>
   );
 }

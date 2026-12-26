@@ -34,6 +34,8 @@ export interface OpportunityRead {
   status: OpportunityStatus;
   ignore_reason: string | null;
   card_md: string;
+  cluster_adjusted?: boolean;
+  cluster_adjust_note?: string | null;
   created_at: string;
   decided_at: string | null;
 }
@@ -56,6 +58,9 @@ export interface OpportunityListResponse {
   ignored_count: number;
   pending_count: number;
   north_star_adoption_rate: number;
+  unclassified_failed_count?: number;
+  unclassified_cluster_count?: number;
+  excluded_filtered_count?: number;
 }
 
 export interface OpportunityDecisionRequest {
@@ -69,6 +74,9 @@ export interface OpportunityDecisionResponse {
   ignored_count: number;
   pending_count: number;
   north_star_adoption_rate: number;
+  unclassified_failed_count?: number;
+  unclassified_cluster_count?: number;
+  excluded_filtered_count?: number;
 }
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? '/api').replace(/\/$/, '');

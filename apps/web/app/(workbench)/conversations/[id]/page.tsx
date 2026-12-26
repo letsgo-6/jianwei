@@ -34,6 +34,7 @@ function ConversationDetailContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedBackHref, setSavedBackHref] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!conversationId) return;
@@ -90,6 +91,31 @@ function ConversationDetailContent() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [data?.next_conversation_id, data?.prev_conversation_id, navigateSibling]);
 
+  const effectiveJobId = jobId ?? data?.job_id ?? null;
+  const effectiveClusterId = clusterId ?? data?.cluster?.cluster_id ?? null;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !effectiveJobId || !effectiveClusterId) {
+      setSavedBackHref(null);
+      return;
+    }
+    try {
+      const raw = window.sessionStorage.getItem(
+        `jw:cluster-return:${effectiveJobId}:${effectiveClusterId}`,
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as { href?: string };
+        if (parsed.href && parsed.href.startsWith('/jobs/')) {
+          setSavedBackHref(parsed.href);
+          return;
+        }
+      }
+    } catch {
+      // 忽略损坏的 sessionStorage
+    }
+    setSavedBackHref(null);
+  }, [effectiveClusterId, effectiveJobId]);
+
   const handleCopyTranscript = async () => {
     if (!data) return;
     const text = data.messages
@@ -144,13 +170,13 @@ function ConversationDetailContent() {
     );
   }
 
-  const effectiveJobId = jobId ?? data.job_id;
   const backClusterHref =
-    effectiveJobId && data.cluster
+    savedBackHref ??
+    (effectiveJobId && data.cluster
       ? `/jobs/${encodeURIComponent(effectiveJobId)}/clusters/${encodeURIComponent(data.cluster.cluster_id)}`
       : effectiveJobId
         ? `/jobs/${encodeURIComponent(effectiveJobId)}/map`
-        : '/';
+        : '/');
 
   const label = data.label;
 
@@ -200,18 +226,20 @@ function ConversationDetailContent() {
             <button
               type="button"
               disabled={!data.prev_conversation_id}
+              aria-disabled={!data.prev_conversation_id}
               onClick={() => navigateSibling(data.prev_conversation_id)}
               title="上一条（↑）"
-              className="inline-flex h-8 items-center rounded-sm border border-line-strong bg-surface px-2.5 text-xs text-ink hover:bg-surface-hover disabled:opacity-40"
+              className="inline-flex h-8 items-center rounded-sm border border-line-strong bg-surface px-2.5 text-xs text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
             >
               上一条
             </button>
             <button
               type="button"
               disabled={!data.next_conversation_id}
+              aria-disabled={!data.next_conversation_id}
               onClick={() => navigateSibling(data.next_conversation_id)}
               title="下一条（↓）"
-              className="inline-flex h-8 items-center rounded-sm border border-line-strong bg-surface px-2.5 text-xs text-ink hover:bg-surface-hover disabled:opacity-40"
+              className="inline-flex h-8 items-center rounded-sm border border-line-strong bg-surface px-2.5 text-xs text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
             >
               下一条
             </button>

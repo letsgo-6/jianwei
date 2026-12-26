@@ -117,6 +117,18 @@ export async function applyClusterOverride(
   );
 }
 
+export async function deleteClusterOverride(
+  jobId: string,
+  overrideId: string,
+): Promise<EffectiveClusterTreeResponse> {
+  return apiFetch<EffectiveClusterTreeResponse>(
+    `/jobs/${encodeURIComponent(jobId)}/clusters/overrides/${encodeURIComponent(overrideId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
 export async function getClusterDetail(
   jobId: string,
   clusterId: string,

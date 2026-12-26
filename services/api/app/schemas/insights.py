@@ -223,3 +223,19 @@ class ConversationDetailResponse(BaseModel):
     redactions: list[OverviewRedactionRule] = Field(default_factory=list)
     prev_conversation_id: str | None = None
     next_conversation_id: str | None = None
+
+
+class ConversationSearchItem(BaseModel):
+    """全局命令面板会话检索条目。"""
+
+    conversation_id: str
+    source_id: str
+    job_id: str | None = None
+    task_summary: str = ""
+    outcome: str | None = None
+
+
+class ConversationSearchResponse(BaseModel):
+    """GET /api/conversations/search 响应。"""
+
+    items: list[ConversationSearchItem] = Field(default_factory=list)

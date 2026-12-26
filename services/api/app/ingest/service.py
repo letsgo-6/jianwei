@@ -23,6 +23,7 @@ from app.ingest.reader import (
 )
 from app.ingest.repository import (
     bulk_commit_conversations,
+    count_committed_conversations_by_dataset,
     create_dataset_record,
     get_dataset,
     list_datasets,
@@ -68,23 +69,28 @@ def _require_dataset(db: Session, dataset_id: str) -> Dataset:
 
 
 def list_all_datasets(db: Session) -> DatasetListResponse:
-    """获取全部数据集摘要列表。"""
+    """获取全部数据集摘要列表，并回填已入库会话数。"""
     rows = list_datasets(db)
-    items = [
-        DatasetSummary(
-            id=d.id,
-            name=d.name,
-            source_format=d.source_format,
-            file_size=d.file_size,
-            row_total=d.row_total,
-            row_skipped=d.row_skipped,
-            skip_reasons=d.skip_reasons or {},
-            sample_mode=d.sample_mode,
-            sample_size=d.sample_size,
-            created_at=d.created_at,
+    committed_map = count_committed_conversations_by_dataset(db)
+    items = []
+    for d in rows:
+        committed = committed_map.get(d.id, 0)
+        effective_row_total = d.row_total if d.row_total > 0 else committed
+        items.append(
+            DatasetSummary(
+                id=d.id,
+                name=d.name,
+                source_format=d.source_format,
+                file_size=d.file_size,
+                row_total=effective_row_total,
+                committed_conversations=committed,
+                row_skipped=d.row_skipped,
+                skip_reasons=d.skip_reasons or {},
+                sample_mode=d.sample_mode,
+                sample_size=d.sample_size,
+                created_at=d.created_at,
+            )
         )
-        for d in rows
-    ]
     return DatasetListResponse(items=items, total=len(items))
 
 

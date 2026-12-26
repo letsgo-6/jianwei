@@ -25,6 +25,7 @@ interface OpportunityCardProps {
   opportunity: OpportunityRead;
   displayRank: number;
   displayScore: number;
+  isPrimaryAction?: boolean;
   submitting?: boolean;
   readOnly?: boolean;
   onDecide: (
@@ -36,12 +37,13 @@ interface OpportunityCardProps {
 
 /**
  * 机会排序单张需求卡片（遵循 04_设计规格_见微.md §5.4 与 §8.2）。
- * 正常态 / 已采纳态 / 已忽略态三种视觉状态，建议前强制带『建议 · 需人工判断』徽标（无冒号）。
+ * 正常态 / 已采纳态 / 已忽略态（44px 单行折叠，禁用 opacity）三种视觉状态，建议前强制带『建议 · 需人工判断』徽标（无冒号）。
  */
 export const OpportunityCard = memo(function OpportunityCard({
   opportunity,
   displayRank,
   displayScore,
+  isPrimaryAction = false,
   submitting = false,
   readOnly = false,
   onDecide,
@@ -96,9 +98,9 @@ export const OpportunityCard = memo(function OpportunityCard({
   };
 
   const cardSurfaceCls = isAdopted
-    ? 'border-success/40 bg-success-wash/25'
+    ? 'border-line-strong bg-surface-sunken'
     : isIgnored
-      ? 'border-line bg-surface-sunken opacity-80'
+      ? 'border-line bg-surface-sunken'
       : 'border-line bg-surface hover:border-line-strong';
 
   const { share, failure_rate: failureRate, value_weight: valueWeight, dsat_coeff: dsatCoeff } =
@@ -107,49 +109,44 @@ export const OpportunityCard = memo(function OpportunityCard({
   if (isIgnored) {
     return (
       <article
-        className={`rounded-sm border px-5 py-4 transition-all duration-200 ${cardSurfaceCls}`}
+        className={`flex h-row-compact items-center justify-between gap-3 rounded-sm border px-4 ${cardSurfaceCls}`}
         data-opportunity-id={opportunity.id}
         data-status={opportunity.status}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="font-mono text-xs font-medium text-ink-muted tabular-nums">
-              #{displayRank}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="shrink-0 font-mono text-xs font-medium text-ink-muted tabular-nums">
+            #{displayRank}
+          </span>
+          <StatusBadge variant="neutral">已忽略</StatusBadge>
+          <h3 className="truncate text-sm font-medium text-ink-muted">
+            {opportunity.title}
+          </h3>
+          {opportunity.ignore_reason ? (
+            <span className="hidden truncate text-xs text-ink-muted md:inline">
+              · 原因：{opportunity.ignore_reason}
             </span>
-            <StatusBadge variant="neutral">已忽略</StatusBadge>
-            <h3 className="truncate font-display text-base font-medium text-ink">
-              {opportunity.title}
-            </h3>
-            <span className="hidden text-xs text-ink-muted sm:inline">
-              ({opportunity.parent_label ? `${opportunity.parent_label} / ` : ''}
-              {opportunity.cluster_label})
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-xs text-ink-muted tabular-nums">
-              分值 {displayScore.toFixed(4)}
-            </span>
-            {readOnly ? (
-              <span className="text-[13px] text-ink-muted">示例报告不支持此操作</span>
-            ) : (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void onDecide(opportunity.id, 'pending', null)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                恢复待定
-              </button>
-            )}
-          </div>
+          ) : null}
         </div>
-        {opportunity.ignore_reason ? (
-          <p className="mt-2 text-xs text-ink-muted">
-            忽略原因：{opportunity.ignore_reason}
-          </p>
-        ) : null}
+
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="font-mono text-xs text-ink-muted tabular-nums">
+            {displayScore.toFixed(4)}
+          </span>
+          {readOnly ? (
+            <span className="text-xs text-ink-muted">示例只读</span>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              aria-disabled={submitting}
+              onClick={() => void onDecide(opportunity.id, 'pending', null)}
+              className="inline-flex h-[28px] items-center gap-1 rounded-sm border border-line-strong bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              恢复待定
+            </button>
+          )}
+        </div>
       </article>
     );
   }
@@ -164,7 +161,7 @@ export const OpportunityCard = memo(function OpportunityCard({
         {/* 左栏：序位号与综合分 */}
         <div className="flex shrink-0 items-baseline justify-between gap-3 border-b border-line pb-2 md:w-24 md:flex-col md:border-b-0 md:border-r md:pb-0 md:pr-4">
           <div>
-            <div className="font-mono text-xl font-semibold text-ink tabular-nums">
+            <div className="font-mono text-xl font-semi text-ink tabular-nums">
               #{displayRank}
             </div>
             <div className="mt-0.5 text-[11px] text-ink-muted">
@@ -173,7 +170,7 @@ export const OpportunityCard = memo(function OpportunityCard({
           </div>
           <div className="text-right md:mt-2 md:text-left">
             <div className="text-[11px] text-ink-muted">综合分</div>
-            <div className="font-mono text-sm font-semibold text-accent tabular-nums">
+            <div className="font-mono text-sm font-semi text-accent tabular-nums">
               {displayScore.toFixed(4)}
             </div>
           </div>
@@ -183,6 +180,9 @@ export const OpportunityCard = memo(function OpportunityCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {isAdopted ? <StatusBadge variant="success">已采纳</StatusBadge> : null}
+            {opportunity.cluster_adjusted ? (
+              <StatusBadge variant="neutral">已联动合并簇</StatusBadge>
+            ) : null}
             {opportunity.parent_label ? (
               <span className="rounded-xs bg-surface-sunken px-2 py-0.5 text-xs text-ink-muted">
                 {opportunity.parent_label} / {opportunity.cluster_label}
@@ -258,8 +258,9 @@ export const OpportunityCard = memo(function OpportunityCard({
                   <button
                     type="button"
                     disabled={submitting}
+                    aria-disabled={submitting}
                     onClick={() => void onDecide(opportunity.id, 'pending', null)}
-                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     撤回为待定
@@ -267,8 +268,9 @@ export const OpportunityCard = memo(function OpportunityCard({
                   <button
                     type="button"
                     disabled={evalGenBusy}
+                    aria-disabled={evalGenBusy}
                     onClick={() => void handleGenerateEvalCases()}
-                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-accent bg-accent-wash px-3 text-xs font-medium text-accent hover:bg-accent hover:text-ink-inverse disabled:opacity-50"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-accent bg-accent-wash px-3 text-xs font-medium text-accent hover:bg-accent hover:text-ink-inverse disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     {evalGenBusy ? '生成中…' : evalGenResult ? evalGenResult : '生成评测用例'}
@@ -286,8 +288,13 @@ export const OpportunityCard = memo(function OpportunityCard({
                 <button
                   type="button"
                   disabled={submitting}
+                  aria-disabled={submitting}
                   onClick={() => void onDecide(opportunity.id, 'adopted', null)}
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:opacity-50"
+                  className={
+                    isPrimaryAction
+                      ? 'inline-flex h-8 items-center justify-center gap-1.5 rounded-sm bg-accent px-3 text-xs font-medium text-ink-inverse hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled'
+                      : 'inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-accent bg-surface px-3 text-xs font-medium text-accent hover:bg-accent-wash disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled'
+                  }
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   采纳
@@ -297,11 +304,12 @@ export const OpportunityCard = memo(function OpportunityCard({
               <button
                 type="button"
                 disabled={submitting}
+                aria-disabled={submitting}
                 onClick={() => {
                   setIgnoreError(null);
                   setIgnoreOpen((prev) => !prev);
                 }}
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 忽略
@@ -368,8 +376,9 @@ export const OpportunityCard = memo(function OpportunityCard({
               <button
                 type="button"
                 disabled={submitting}
+                aria-disabled={submitting}
                 onClick={() => void handleIgnoreSubmit()}
-                className="inline-flex h-8 items-center rounded-sm bg-danger px-3 text-xs font-medium text-ink-inverse hover:opacity-90 disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-sm bg-danger px-3 text-xs font-medium text-ink-inverse hover:opacity-90 disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 确认忽略
               </button>

@@ -14,6 +14,8 @@ export interface JobEstimateRequest {
   prompt_version?: string;
   budget_cap?: number;
   provider?: 'mock' | 'openai_compatible' | null;
+  max_stage?: 'redact' | 'label' | 'embed' | 'cluster' | 'name' | 'score' | 'evalgen';
+  template?: string;
 }
 
 export interface JobEstimateResponse {
@@ -79,6 +81,9 @@ export interface JobSummary {
   total_conversations: number;
   done_conversations: number;
   failed_conversations: number;
+  failure_rate?: number | null;
+  dsat_rate?: number | null;
+  duration_sec?: number | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;

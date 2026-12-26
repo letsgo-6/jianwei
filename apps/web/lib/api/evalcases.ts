@@ -105,10 +105,94 @@ export interface EvalSetListResponse {
   items: EvalSetSummary[];
 }
 
+export interface EvalRunRead {
+  id: string;
+  label_prompt_version: string;
+  model: string;
+  dataset_hash: string;
+  domain_accuracy: number;
+  domain_f1: Record<string, number>;
+  kappa: number;
+  failure_recall: Record<string, number>;
+  evidence_valid_rate: number;
+  sample_size: number;
+  created_at: string;
+}
+
+export interface EvalRunListResponse {
+  items: EvalRunRead[];
+}
+
+export interface EvalBucketMetric {
+  passed: number;
+  total: number;
+  rate: number;
+}
+
+export interface EvalGateItem {
+  gate: string;
+  actual: string;
+  ok: boolean;
+}
+
+export interface EvalBadcaseClause {
+  clause: string;
+  kind: string;
+  satisfied: boolean;
+  note: string;
+}
+
+export interface EvalBadcaseItem {
+  id: string;
+  failure_type: string;
+  domain: string;
+  cluster: string;
+  reason: string;
+  failed_clauses: EvalBadcaseClause[];
+}
+
+export interface EvalModelReportSummary {
+  model: string;
+  overall: EvalBucketMetric;
+  by_failure_type: Record<string, EvalBucketMetric>;
+  by_domain: Record<string, EvalBucketMetric>;
+  latency_ms: Record<string, number>;
+  candidate_usage: Record<string, number>;
+  judge_usage: Record<string, number>;
+  gates: EvalGateItem[];
+  badcases: EvalBadcaseItem[];
+  wall_time_sec: number | null;
+  all_gates_passed: boolean;
+}
+
+export interface EvalGateReportRead {
+  filename: string;
+  updated_at: string;
+  evalset_name: string;
+  evalset: string;
+  sample_size: number;
+  judge_model: string;
+  system_prompt_file: string | null;
+  system_prompt_hash: string | null;
+  models: EvalModelReportSummary[];
+}
+
+export interface EvalGateReportListResponse {
+  items: EvalGateReportRead[];
+}
+
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? '/api').replace(/\/$/, '');
 
 export async function listEvalSets(): Promise<EvalSetListResponse> {
   return apiFetch<EvalSetListResponse>('/evalsets');
+}
+
+export async function listEvalRuns(): Promise<EvalRunListResponse> {
+  return apiFetch<EvalRunListResponse>('/evals/runs');
+}
+
+export async function listEvalGateReports(): Promise<EvalGateReportListResponse> {
+  return apiFetch<EvalGateReportListResponse>('/evals/reports');
 }
 
 export async function listJobEvalCases(

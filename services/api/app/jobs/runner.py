@@ -16,6 +16,7 @@ from app.analysis.clustering import run_hdbscan_clustering
 from app.analysis.embedding import (
     decode_vector,
     embed_texts_with_cache,
+    format_text_for_embedding,
     resolve_embedding_backend,
     text_hash_for_embedding,
 )
@@ -58,6 +59,7 @@ from app.privacy.settings_service import (
     get_pricing,
     get_scoring_settings,
 )
+from app.query.clusters import compute_effective_state
 from app.schemas.opportunities import OpportunityEvidenceRef
 from app.schemas.privacy import ClusteringConfig
 
@@ -232,7 +234,9 @@ class JobRunner:
             job = db.get(Job, job_id)
             assert job is not None
             self._ensure_job_stages(db, job)
-            max_stage = str((job.config or {}).get("max_stage") or "label")
+            cfg_obj = job.config or {}
+            max_stage = str(cfg_obj.get("max_stage") or "label")
+            template = str(cfg_obj.get("template") or "full_report")
 
         max_order = next((s.order for s in PIPELINE_STAGES if s.key == max_stage), 2)
         final_status = "succeeded"
@@ -244,6 +248,10 @@ class JobRunner:
                     break
 
                 if stage_def.order > max_order:
+                    self._mark_stage_skipped(job_id, stage_def.key)
+                    continue
+
+                if template == "eval_only" and stage_def.key == "score":
                     self._mark_stage_skipped(job_id, stage_def.key)
                     continue
 
@@ -998,7 +1006,7 @@ class JobRunner:
             job_id, stage="embed", status="running", done=0, total=total, failed=0, eta_sec=None
         )
 
-        texts = [lb.task_summary for lb in labels]
+        texts = [format_text_for_embedding(lb.task_summary, lb.domain) for lb in labels]
 
         def _do_embed() -> tuple[str, int, int, int, int]:
             with self.session_factory() as thread_db:
@@ -1074,7 +1082,10 @@ class JobRunner:
                 cfg_dict.get("embedding_model") or resolve_embedding_backend(c_cfg).model_name
             )
             conv_hashes = [
-                (lb.conversation_id, text_hash_for_embedding(lb.task_summary))
+                (
+                    lb.conversation_id,
+                    text_hash_for_embedding(format_text_for_embedding(lb.task_summary, lb.domain)),
+                )
                 for lb in labels
             ]
             unique_hashes = list({h for _, h in conv_hashes})
@@ -1407,12 +1418,6 @@ class JobRunner:
             # 清理残留的机会卡片（保证阶段重跑幂等）
             db.execute(delete(Opportunity).where(Opportunity.job_id == job_id))
 
-            clusters = list(
-                db.scalars(select(Cluster).where(Cluster.job_id == job_id)).all()
-            )
-            stats_rows = list(
-                db.scalars(select(ClusterStat).where(ClusterStat.job_id == job_id)).all()
-            )
             stage = db.scalar(
                 select(JobStage).where(JobStage.job_id == job_id, JobStage.stage_key == "score")
             )
@@ -1425,9 +1430,12 @@ class JobRunner:
 
             gateway = self.gateway_factory(db, job)
 
-            l2_map = {c.id: c for c in clusters if c.level == 2}
-            l1_clusters = [c for c in clusters if c.level == 1]
-            stats_by_cid = {st.cluster_id: st for st in stats_rows}
+            # 严格基于有效簇树（叠加 cluster_overrides 后）排序，禁止噪声/长尾/已排除簇霸榜
+            eff_state = compute_effective_state(db, job_id, include_excluded=False)
+            l2_map = {g.id: g for g in eff_state.response.level2}
+            l1_clusters = [
+                node for node in eff_state.all_nodes_by_id.values() if node.level == 1
+            ]
 
             active_prof = next(
                 (p for p in scoring_cfg.profiles if p.name == scoring_cfg.active_profile),
@@ -1439,23 +1447,24 @@ class JobRunner:
             w4 = active_prof.w4 if active_prof else 1.0
 
             scored_candidates: list[
-                tuple[float, Cluster, ClusterStat, float, float, str | None]
+                tuple[float, Any, float, float, str | None]
             ] = []
             for c in l1_clusters:
-                st = stats_by_cid.get(c.id)
-                if st is None or st.size <= 0 or st.failure_rate <= 0:
+                if c.excluded or c.is_outlier or c.is_other:
+                    continue
+                if c.size <= 0 or c.failure_rate <= 0:
                     continue
                 parent = l2_map.get(c.parent_id or "")
                 parent_label = parent.label if parent else None
                 vw = float(
                     scoring_cfg.category_value_weights.get(
-                        parent_label or "", st.value_weight or 3.0
+                        parent_label or "", c.value_weight or 3.0
                     )
                 )
-                dsat_coeff = round(min(2.0, 1.0 + max(0.0, st.dsat_rate)), 6)
+                dsat_coeff = round(min(2.0, 1.0 + max(0.0, c.dsat_rate)), 6)
                 sc = compute_opportunity_score(
-                    share=st.share,
-                    failure_rate=st.failure_rate,
+                    share=c.share,
+                    failure_rate=c.failure_rate,
                     value_weight=vw,
                     dsat_coeff=dsat_coeff,
                     w1=w1,
@@ -1463,23 +1472,18 @@ class JobRunner:
                     w3=w3,
                     w4=w4,
                 )
-                scored_candidates.append((sc, c, st, vw, dsat_coeff, parent_label))
+                scored_candidates.append((sc, c, vw, dsat_coeff, parent_label))
 
-            scored_candidates.sort(key=lambda item: (-item[0], -item[2].size, item[1].id))
+            scored_candidates.sort(key=lambda item: (-item[0], -item[1].size, item[1].id))
             top_candidates = scored_candidates[:15]
 
-            # 预加载候选证据样本（优先失败会话）
+            # 预加载候选证据样本（优先从有效簇成员集合读取，保证合并/移动后一致）
             ev_cids: list[str] = []
-            members_by_cluster: dict[str, list[str]] = defaultdict(list)
-            cand_cids = [item[1].id for item in top_candidates]
-            if cand_cids:
-                for cm in db.scalars(
-                    select(ClusterMember).where(
-                        ClusterMember.job_id == job_id,
-                        ClusterMember.cluster_id.in_(cand_cids),
-                    )
-                ).all():
-                    members_by_cluster[cm.cluster_id].append(cm.conversation_id)
+            members_by_cluster: dict[str, list[str]] = {
+                item[1].id: list(eff_state.members_by_cluster.get(item[1].id, []))
+                for item in top_candidates
+            }
+            if top_candidates:
                 all_m_ids = list({cid for c_list in members_by_cluster.values() for cid in c_list})
                 label_by_cid: dict[str, Label] = {}
                 conv_src: dict[str, str] = {}
@@ -1536,7 +1540,7 @@ class JobRunner:
         gen_inputs: list[OpportunityCandidateInput] = []
         ev_refs_by_cluster: dict[str, list[OpportunityEvidenceRef]] = {}
 
-        for _, c, st, _vw, _dsat_c, parent_label in top_candidates:
+        for _, c, _vw, _dsat_c, parent_label in top_candidates:
             c_members = members_by_cluster.get(c.id, [])
             # 优先挑选失败 / 部分成功且有完整摘要的会话作为证据引用
             ordered_cids = sorted(
@@ -1552,7 +1556,7 @@ class JobRunner:
                     cid,
                 ),
             )
-            picked_ids = (ordered_cids or list(st.sample_conversation_ids or []))[:3]
+            picked_ids = (ordered_cids or list(c.sample_conversation_ids or []))[:3]
             refs: list[OpportunityEvidenceRef] = []
             sample_summaries: list[str] = []
             for cid in picked_ids:
@@ -1572,18 +1576,18 @@ class JobRunner:
             ev_refs_by_cluster[c.id] = refs
 
             top_fails = sorted(
-                (st.failure_breakdown or {}).keys(),
-                key=lambda k: -(st.failure_breakdown or {}).get(k, 0),
+                (c.failure_breakdown or {}).keys(),
+                key=lambda k: -(c.failure_breakdown or {}).get(k, 0),
             )[:3]
             gen_inputs.append(
                 OpportunityCandidateInput(
                     cluster_id=c.id,
                     cluster_label=c.label,
                     parent_label=parent_label,
-                    size=st.size,
-                    share=st.share,
-                    failure_rate=st.failure_rate,
-                    dsat_rate=st.dsat_rate,
+                    size=c.size,
+                    share=c.share,
+                    failure_rate=c.failure_rate,
+                    dsat_rate=c.dsat_rate,
                     top_failure_types=top_fails,
                     samples=sample_summaries,
                 )
@@ -1597,7 +1601,7 @@ class JobRunner:
         b_check = budget_guard.add_cost(stage_cost)
 
         opp_rows: list[Opportunity] = []
-        for rank_idx, (sc, c, st, vw, dsat_coeff, _parent) in enumerate(top_candidates, start=1):
+        for rank_idx, (sc, c, vw, dsat_coeff, _parent) in enumerate(top_candidates, start=1):
             card = cards_map[c.id]
             refs = ev_refs_by_cluster.get(c.id, [])
             ev_cids = [r.conversation_id for r in refs]
@@ -1607,9 +1611,9 @@ class JobRunner:
                 cluster_id=c.id,
                 cluster_label=c.label,
                 job_id=job_id,
-                size=st.size,
-                share=st.share,
-                failure_rate=st.failure_rate,
+                size=c.size,
+                share=c.share,
+                failure_rate=c.failure_rate,
                 value_weight=vw,
                 dsat_coeff=dsat_coeff,
                 score=sc,
@@ -1627,11 +1631,11 @@ class JobRunner:
                     suggestion=card.suggestions,
                     evidence_conversation_ids=ev_cids,
                     components={
-                        "share": st.share,
-                        "failure_rate": st.failure_rate,
+                        "share": c.share,
+                        "failure_rate": c.failure_rate,
                         "value_weight": vw,
                         "dsat_coeff": dsat_coeff,
-                        "size": st.size,
+                        "size": c.size,
                     },
                     score=sc,
                     rank=rank_idx,

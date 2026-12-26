@@ -6,11 +6,22 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.query.conversations import get_conversation_detail
-from app.schemas.insights import ConversationDetailResponse
+from app.query.conversations import get_conversation_detail, search_conversations
+from app.schemas.insights import ConversationDetailResponse, ConversationSearchResponse
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/search", response_model=ConversationSearchResponse)
+def search_conversations_endpoint(
+    db: DbSession,
+    q: str = Query(default="", max_length=80),
+    job_id: str | None = Query(default=None),
+    limit: int = Query(default=5, ge=1, le=10),
+) -> ConversationSearchResponse:
+    """按会话 ID / source_id / 摘要关键字检索脱敏会话（支撑 ⌘K 命令面板）。"""
+    return search_conversations(db, q, job_id=job_id, limit=limit)
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)

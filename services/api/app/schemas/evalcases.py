@@ -145,3 +145,97 @@ class EvalSetListResponse(BaseModel):
     """GET /api/evalsets 响应。"""
 
     items: list[EvalSetSummary] = Field(default_factory=list)
+
+
+class EvalRunRead(BaseModel):
+    """单次 Prompt / 模型打标校准评测档案（映射 eval_runs 表）。"""
+
+    id: str
+    label_prompt_version: str
+    model: str
+    dataset_hash: str
+    domain_accuracy: float
+    domain_f1: dict[str, float] = Field(default_factory=dict)
+    kappa: float
+    failure_recall: dict[str, float] = Field(default_factory=dict)
+    evidence_valid_rate: float
+    sample_size: int
+    created_at: datetime
+
+
+class EvalRunListResponse(BaseModel):
+    """GET /api/evals/runs 响应。"""
+
+    items: list[EvalRunRead] = Field(default_factory=list)
+
+
+class EvalBucketMetric(BaseModel):
+    """按维度统计的通过率分桶。"""
+
+    passed: int = 0
+    total: int = 0
+    rate: float = 0.0
+
+
+class EvalGateItem(BaseModel):
+    """单条发版门禁核验结果。"""
+
+    gate: str
+    actual: str
+    ok: bool
+
+
+class EvalBadcaseClause(BaseModel):
+    """Badcase 中未满足的判定条款。"""
+
+    clause: str
+    kind: str = "must"
+    satisfied: bool = False
+    note: str = ""
+
+
+class EvalBadcaseItem(BaseModel):
+    """门禁评测中失败的用例归因摘要。"""
+
+    id: str
+    failure_type: str = ""
+    domain: str = ""
+    cluster: str = ""
+    reason: str = ""
+    failed_clauses: list[EvalBadcaseClause] = Field(default_factory=list)
+
+
+class EvalModelReportSummary(BaseModel):
+    """单个参评模型在某份门禁报告中的汇总指标。"""
+
+    model: str
+    overall: EvalBucketMetric = Field(default_factory=EvalBucketMetric)
+    by_failure_type: dict[str, EvalBucketMetric] = Field(default_factory=dict)
+    by_domain: dict[str, EvalBucketMetric] = Field(default_factory=dict)
+    latency_ms: dict[str, float] = Field(default_factory=dict)
+    candidate_usage: dict[str, float] = Field(default_factory=dict)
+    judge_usage: dict[str, float] = Field(default_factory=dict)
+    gates: list[EvalGateItem] = Field(default_factory=list)
+    badcases: list[EvalBadcaseItem] = Field(default_factory=list)
+    wall_time_sec: float | None = None
+    all_gates_passed: bool = False
+
+
+class EvalGateReportRead(BaseModel):
+    """安全枚举 data/exports/eval_*.json 得到的门禁报告汇总。"""
+
+    filename: str
+    updated_at: datetime
+    evalset_name: str
+    evalset: str = ""
+    sample_size: int = 0
+    judge_model: str = ""
+    system_prompt_file: str | None = None
+    system_prompt_hash: str | None = None
+    models: list[EvalModelReportSummary] = Field(default_factory=list)
+
+
+class EvalGateReportListResponse(BaseModel):
+    """GET /api/evals/reports 响应。"""
+
+    items: list[EvalGateReportRead] = Field(default_factory=list)

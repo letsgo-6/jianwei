@@ -168,7 +168,7 @@ async def seed_demo_data(
             cost_spent=0.0,
             budget_cap=60.0,
             config={
-                "prompt_version": "v0.3",
+                "prompt_version": "v0.5",
                 "concurrency": 16,
                 "template": "full_report",
                 "provider": "mock",
@@ -241,7 +241,7 @@ async def seed_demo_data(
             ).all()
         )
         for idx, opp in enumerate(opps):
-            if idx < min(2, len(opps)):
+            if idx == 0:
                 decide_opportunity(
                     db, opp.id, OpportunityDecisionRequest(status="adopted"), allow_demo=True
                 )

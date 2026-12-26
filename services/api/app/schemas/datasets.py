@@ -124,6 +124,7 @@ class DatasetSummary(BaseModel):
     source_format: str
     file_size: int
     row_total: int
+    committed_conversations: int = 0
     row_skipped: int
     skip_reasons: dict[str, int]
     sample_mode: str

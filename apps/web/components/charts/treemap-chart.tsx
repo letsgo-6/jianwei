@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import echarts, { type ECElementEvent, type ECharts, type EChartsCoreOption } from './echarts-core';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
@@ -22,9 +22,12 @@ interface TreemapChartProps {
   highlightedBin: number | null;
   onHighlightBin: (binIdx: number | null) => void;
   focusedL2Id?: string | null;
+  zoomTarget?: { clusterId: string; nonce: number } | null;
+  onZoomChange?: (zoomedL2Id: string | null) => void;
 }
 
 interface TreeDataItem {
+  id: string;
   name: string;
   value: number;
   clusterId: string;
@@ -65,6 +68,7 @@ function buildTreemapNodes(mapData: JobMapResponse): {
     const childNodes: TreeDataItem[] = visibleChildren.map((ch) => {
       const bin = failureRateBin(ch.failure_rate);
       return {
+        id: ch.id,
         name: ch.label,
         value: Math.max(1, ch.size),
         clusterId: ch.id,
@@ -83,6 +87,7 @@ function buildTreemapNodes(mapData: JobMapResponse): {
         mapData.total_conversations > 0 ? minorSize / mapData.total_conversations : 0;
       const bin = failureRateBin(avgFail);
       childNodes.push({
+        id: `${group.id}__minor`,
         name: '其他细分簇',
         value: minorSize,
         clusterId: group.id,
@@ -97,6 +102,7 @@ function buildTreemapNodes(mapData: JobMapResponse): {
 
     const gBin = failureRateBin(group.failure_rate);
     return {
+      id: group.id,
       name: group.label,
       value: Math.max(1, group.size),
       clusterId: group.id,
@@ -118,6 +124,7 @@ function buildTreemapNodes(mapData: JobMapResponse): {
     const share =
       mapData.total_conversations > 0 ? extraOtherSize / mapData.total_conversations : 0;
     nodes.push({
+      id: '__other__',
       name: '其他',
       value: extraOtherSize,
       clusterId: '__other__',
@@ -133,7 +140,23 @@ function buildTreemapNodes(mapData: JobMapResponse): {
   return { nodes, mergedTailCount };
 }
 
-/** 意图地图 Treemap（04 §6.1：逐节点上色，不传 visualMap，支持表格兜底与 Esc 返回）。 */
+function buildBreadcrumbOption(show: boolean) {
+  return {
+    show,
+    emptyItemWidth: 0,
+    height: 24,
+    bottom: 0,
+    left: 0,
+    itemStyle: {
+      color: '#F3F1EB',
+      borderColor: '#E4E1DA',
+      borderWidth: 1,
+      textStyle: { color: '#6B6862', fontSize: 11 },
+    },
+  };
+}
+
+/** 意图地图 Treemap（04 §6.1：逐节点上色、根视图隐藏空面包屑、可选轻量无障碍纹理与左右联动）。 */
 export function TreemapChart({
   jobId,
   mapData,
@@ -142,6 +165,8 @@ export function TreemapChart({
   highlightedBin,
   onHighlightBin,
   focusedL2Id,
+  zoomTarget,
+  onZoomChange,
 }: TreemapChartProps) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -149,9 +174,31 @@ export function TreemapChart({
   const zoomedRef = useRef(false);
   const [renderError, setRenderError] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [decalEnabled, setDecalEnabled] = useState(false);
 
   const { nodes, mergedTailCount } = useMemo(() => buildTreemapNodes(mapData), [mapData]);
   const hasData = nodes.length > 0;
+
+  const syncZoomState = useCallback(
+    (nextZoomed: boolean, l2ClusterId: string | null = null) => {
+      zoomedRef.current = nextZoomed;
+      setZoomed(nextZoomed);
+      onZoomChange?.(nextZoomed ? l2ClusterId : null);
+      const chart = chartRef.current;
+      if (chart && !chart.isDisposed()) {
+        chart.setOption({
+          series: [
+            {
+              height: nextZoomed ? 392 : 420,
+              bottom: nextZoomed ? 28 : 0,
+              breadcrumb: buildBreadcrumbOption(nextZoomed),
+            },
+          ],
+        });
+      }
+    },
+    [onZoomChange],
+  );
 
   useEffect(() => {
     if (!hasData || showTable || renderError || !containerRef.current) {
@@ -160,6 +207,9 @@ export function TreemapChart({
 
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
     chartRef.current = chart;
+    zoomedRef.current = false;
+    setZoomed(false);
+    onZoomChange?.(null);
 
     const handleError = () => {
       setRenderError(true);
@@ -167,14 +217,28 @@ export function TreemapChart({
     chart.on('error', handleError);
 
     const handleClick = (params: ECElementEvent) => {
-      const data = params.data as Partial<TreeDataItem> | undefined;
-      if (!data?.clusterId) return;
-      if (data.level === 2 && data.children && data.children.length > 0 && !zoomedRef.current) {
-        zoomedRef.current = true;
-        setZoomed(true);
+      const raw = params as unknown as {
+        selfType?: string;
+        data?: Partial<TreeDataItem>;
+        treePathInfo?: Array<{ name?: string; dataIndex?: number }>;
+      };
+      // 点击面包屑返回根视图（绝不误跳转，且彻底同步 zoomedRef）
+      if (raw.selfType === 'breadcrumb' || !raw.data) {
+        if (!raw.treePathInfo || raw.treePathInfo.length <= 1) {
+          syncZoomState(false, null);
+        }
         return;
       }
-      router.push(`/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(data.clusterId)}`);
+      const data = raw.data;
+      if (!data.clusterId) return;
+
+      if (data.level === 2 && data.children && data.children.length > 0 && !zoomedRef.current) {
+        syncZoomState(true, data.clusterId);
+        return;
+      }
+      router.push(
+        `/jobs/${encodeURIComponent(jobId)}/clusters/${encodeURIComponent(data.clusterId)}`,
+      );
     };
 
     const handleMouseOver = (params: ECElementEvent) => {
@@ -188,9 +252,21 @@ export function TreemapChart({
       onHighlightBin(null);
     };
 
+    const handleZoom = () => {
+      try {
+        const opt = chart.getOption() as {
+          series?: Array<{ data?: TreeDataItem[] }>;
+        };
+        void opt;
+      } catch {
+        // 忽略读取异常
+      }
+    };
+
     chart.on('click', handleClick);
     chart.on('mouseover', handleMouseOver);
     chart.on('mouseout', handleMouseOut);
+    chart.on('treemapzoom', handleZoom);
 
     const option: EChartsCoreOption = {
       animation: true,
@@ -212,37 +288,44 @@ export function TreemapChart({
             `会话数：${(d.value ?? 0).toLocaleString('zh-CN')} 条（占比 ${pct}%）`,
             `失败率：${failPct}%`,
             `<div style="color:#E9E4D9;margin-top:4px;font-size:11px">${
-              d.level === 2 && d.children?.length ? '点击展开子簇 · 再次点击看详情' : '点击进入簇详情'
+              d.level === 2 && d.children?.length
+                ? '点击展开子簇 · 再次点击看详情'
+                : '点击进入簇详情'
             }</div>`,
           ].join('<br/>');
         },
       },
-      aria: { enabled: true, decal: { show: true } },
+      aria: decalEnabled
+        ? {
+            enabled: true,
+            decal: {
+              show: true,
+              decals: [
+                {
+                  symbol: 'rect',
+                  dashArrayX: [1, 0],
+                  dashArrayY: [2, 8],
+                  rotation: Math.PI / 4,
+                  color: 'rgba(22, 24, 28, 0.08)',
+                },
+              ],
+            },
+          }
+        : { enabled: true, decal: { show: false } },
       series: [
         {
           type: 'treemap',
           width: '100%',
-          height: 392,
+          height: 420,
           left: 0,
           right: 0,
           top: 0,
-          bottom: 28,
+          bottom: 0,
           roam: false,
           nodeClick: 'zoomToNode',
           leafDepth: 1,
           squareRatio: 1.2,
-          breadcrumb: {
-            show: true,
-            height: 24,
-            bottom: 0,
-            left: 0,
-            itemStyle: {
-              color: '#F3F1EB',
-              borderColor: '#E4E1DA',
-              borderWidth: 1,
-              textStyle: { color: '#6B6862', fontSize: 11 },
-            },
-          },
+          breadcrumb: buildBreadcrumbOption(false),
           levels: [
             { itemStyle: { borderColor: '#FAF9F6', borderWidth: 2, gapWidth: 2 } },
             { itemStyle: { borderColor: '#FAF9F6', borderWidth: 1, gapWidth: 1 } },
@@ -294,6 +377,7 @@ export function TreemapChart({
       chart.off('click', handleClick);
       chart.off('mouseover', handleMouseOver);
       chart.off('mouseout', handleMouseOut);
+      chart.off('treemapzoom', handleZoom);
       chart.off('error', handleError);
       try {
         if (!chart.isDisposed()) chart.dispose();
@@ -302,16 +386,29 @@ export function TreemapChart({
       }
       chartRef.current = null;
     };
-  }, [hasData, jobId, nodes, onHighlightBin, renderError, router, showTable]);
+  }, [decalEnabled, hasData, jobId, nodes, onHighlightBin, onZoomChange, renderError, router, showTable, syncZoomState]);
 
-  // 响应外部点击大类索引联动高亮或重置根视图
-  const resetRoot = () => {
-    zoomedRef.current = false;
-    setZoomed(false);
-    if (chartRef.current) {
+  const resetRoot = useCallback(() => {
+    syncZoomState(false, null);
+    if (chartRef.current && !chartRef.current.isDisposed()) {
       chartRef.current.dispatchAction({ type: 'treemapRootToNode', seriesIndex: 0 });
     }
-  };
+  }, [syncZoomState]);
+
+  // 响应右侧大类清单点击，统一左右下钻心智
+  useEffect(() => {
+    if (!zoomTarget || !chartRef.current || chartRef.current.isDisposed()) return;
+    const targetNode = nodes.find((n) => n.clusterId === zoomTarget.clusterId);
+    if (!targetNode) return;
+    if (targetNode.children && targetNode.children.length > 0) {
+      syncZoomState(true, targetNode.clusterId);
+      chartRef.current.dispatchAction({
+        type: 'treemapZoomToNode',
+        seriesIndex: 0,
+        targetNodeId: targetNode.id,
+      });
+    }
+  }, [nodes, syncZoomState, zoomTarget]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -321,10 +418,10 @@ export function TreemapChart({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [zoomed]);
+  }, [resetRoot, zoomed]);
 
   useEffect(() => {
-    if (!focusedL2Id || !chartRef.current) return;
+    if (!focusedL2Id || !chartRef.current || chartRef.current.isDisposed()) return;
     const targetNode = nodes.find((n) => n.clusterId === focusedL2Id);
     if (targetNode) {
       chartRef.current.dispatchAction({
@@ -333,11 +430,13 @@ export function TreemapChart({
         name: targetNode.name,
       });
       return () => {
-        chartRef.current?.dispatchAction({
-          type: 'downplay',
-          seriesIndex: 0,
-          name: targetNode.name,
-        });
+        if (chartRef.current && !chartRef.current.isDisposed()) {
+          chartRef.current.dispatchAction({
+            type: 'downplay',
+            seriesIndex: 0,
+            name: targetNode.name,
+          });
+        }
       };
     }
   }, [focusedL2Id, nodes]);
@@ -370,6 +469,15 @@ export function TreemapChart({
               返回全部
             </button>
           ) : null}
+          {!showTable && !renderError ? (
+            <button
+              type="button"
+              onClick={() => setDecalEnabled((prev) => !prev)}
+              className="text-xs text-ink-muted hover:text-ink hover:underline"
+            >
+              {decalEnabled ? '关闭纹理' : '色觉纹理'}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onToggleTable}
@@ -386,10 +494,10 @@ export function TreemapChart({
             {FAILURE_BIN_LEGEND.map((item) => (
               <span
                 key={item.binIndex}
-                className={`inline-flex items-center gap-1.5 px-1 transition-opacity ${
+                className={`inline-flex items-center gap-1.5 px-1 transition-colors ${
                   highlightedBin != null && highlightedBin !== item.binIndex
-                    ? 'opacity-40'
-                    : 'opacity-100'
+                    ? 'text-ink-disabled'
+                    : 'text-ink-muted'
                 }`}
               >
                 <span

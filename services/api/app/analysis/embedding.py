@@ -8,6 +8,8 @@
 
 import hashlib
 import importlib.util
+import math
+import re
 import uuid
 import zlib
 from collections.abc import Sequence
@@ -44,6 +46,32 @@ class EmbeddingBatchResult:
     computed_count: int
 
 
+_DOMAIN_PREFIX_RE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
+_KNOWN_DOMAINS: tuple[str, ...] = (
+    "售后退款",
+    "订单物流",
+    "发票税务",
+    "账户安全",
+    "优惠活动",
+    "产品咨询",
+    "技术研发",
+    "其他",
+)
+_KNOWN_DOMAIN_INDEX = {name: idx for idx, name in enumerate(_KNOWN_DOMAINS)}
+_DOMAIN_SLOTS = 32
+_DOMAIN_WEIGHT = 0.75
+_TEXT_WEIGHT = math.sqrt(1.0 - _DOMAIN_WEIGHT * _DOMAIN_WEIGHT)
+
+
+def format_text_for_embedding(task_summary: str, domain: str | None = None) -> str:
+    """为向量化构造带可选领域锚点前缀的文本（未识别/其他域保持原摘要）。"""
+    clean_summary = normalize_text_for_hash(task_summary)
+    clean_domain = normalize_text_for_hash(domain or "")
+    if clean_domain and clean_domain not in ("其他", "未知"):
+        return f"[{clean_domain}] {clean_summary}".strip()
+    return clean_summary
+
+
 def normalize_text_for_hash(text: str) -> str:
     """归一化空白，提升重复提问的缓存命中率。"""
     return " ".join((text or "").split()).strip()
@@ -72,14 +100,52 @@ class DeterministicNgramBackend:
         adler32 = zlib.adler32
         mat = np.zeros((n, dim), dtype=np.float32)
         for row_idx, raw in enumerate(texts):
-            norm = normalize_text_for_hash(raw).lower()
+            norm = normalize_text_for_hash(raw)
             if not norm:
                 mat[row_idx, 0] = 1.0
                 continue
 
+            dom_match = _DOMAIN_PREFIX_RE.match(norm)
+            domain_tag = dom_match.group(1).strip() if dom_match else ""
+            body_text = (dom_match.group(2) if dom_match else norm).lower()
+
+            if domain_tag:
+                # 领域子空间（0..31）+ 文本子空间（32..255）融合，避免小样本跨领域混簇
+                dom_idx = _KNOWN_DOMAIN_INDEX.get(domain_tag)
+                if dom_idx is None:
+                    dom_idx = len(_KNOWN_DOMAINS) + (
+                        crc32(domain_tag.encode("utf-8")) % (_DOMAIN_SLOTS - len(_KNOWN_DOMAINS))
+                    )
+                text_dim = dim - _DOMAIN_SLOTS
+                text_buf = [0.0] * text_dim
+                compact = body_text.replace(" ", "")
+                length = len(compact)
+                for size, weight in ((1, 1.0), (2, 1.5), (3, 1.5)):
+                    prefix = f"{size}:"
+                    limit = length - size + 1
+                    if limit > 0:
+                        for i in range(limit):
+                            raw_b = (prefix + compact[i : i + size]).encode("utf-8")
+                            col = crc32(raw_b) % text_dim
+                            text_buf[col] += weight if (adler32(raw_b) & 1) == 0 else -weight
+
+                for word in body_text.split():
+                    if len(word) >= 2:
+                        raw_b = ("w:" + word).encode("utf-8")
+                        col = crc32(raw_b) % text_dim
+                        text_buf[col] += 1.0 if (adler32(raw_b) & 1) == 0 else -1.0
+
+                text_vec = np.asarray(text_buf, dtype=np.float32)
+                t_norm = float(np.linalg.norm(text_vec))
+                mat[row_idx, dom_idx] = _DOMAIN_WEIGHT if t_norm > 1e-12 else 1.0
+                if t_norm > 1e-12:
+                    mat[row_idx, _DOMAIN_SLOTS:] = (text_vec / t_norm) * _TEXT_WEIGHT
+                continue
+
+            norm_lower = norm.lower()
             # 在 Python 局部列表累加哈希特征，避免循环内逐元素跨 Python->NumPy 索引写入
             buf = [0.0] * dim
-            compact = norm.replace(" ", "")
+            compact = norm_lower.replace(" ", "")
             length = len(compact)
             for size, weight in ((1, 1.0), (2, 1.5), (3, 1.5)):
                 prefix = f"{size}:"
@@ -90,7 +156,7 @@ class DeterministicNgramBackend:
                         col = crc32(raw_b) % dim
                         buf[col] += weight if (adler32(raw_b) & 1) == 0 else -weight
 
-            for word in norm.split():
+            for word in norm_lower.split():
                 if len(word) >= 2:
                     raw_b = ("w:" + word).encode("utf-8")
                     col = crc32(raw_b) % dim

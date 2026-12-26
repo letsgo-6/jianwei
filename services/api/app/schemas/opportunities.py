@@ -59,6 +59,8 @@ class OpportunityRead(BaseModel):
     status: Literal["pending", "adopted", "ignored"] = "pending"
     ignore_reason: str | None = None
     card_md: str = ""
+    cluster_adjusted: bool = False
+    cluster_adjust_note: str | None = None
     created_at: datetime
     decided_at: datetime | None = None
 
@@ -85,6 +87,9 @@ class OpportunityListResponse(BaseModel):
     ignored_count: int = 0
     pending_count: int = 0
     north_star_adoption_rate: float = 0.0
+    unclassified_failed_count: int = 0
+    unclassified_cluster_count: int = 0
+    excluded_filtered_count: int = 0
 
 
 class OpportunityDecisionRequest(BaseModel):

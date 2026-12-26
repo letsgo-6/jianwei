@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Pencil, RefreshCw, Search } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { EmptyBlock } from '@/components/primitives/empty-block';
 import { StatusBadge } from '@/components/primitives/status-badge';
@@ -55,6 +55,7 @@ function ClusterDetailContent() {
   const [loading, setLoading] = useState(true);
   const [convLoading, setConvLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scrollRestoredRef = useRef(false);
 
   const [editingField, setEditingField] = useState<'name' | 'desc' | null>(null);
   const [nameDraft, setNameDraft] = useState('');
@@ -144,6 +145,44 @@ function ClusterDetailContent() {
   useEffect(() => {
     setSearchDraft(urlQ);
   }, [urlQ]);
+
+  // 从会话详情返回时恢复原滚动位置（04 §7.3）
+  useEffect(() => {
+    if (loading || convLoading || scrollRestoredRef.current || typeof window === 'undefined') {
+      return;
+    }
+    const key = `jw:cluster-return:${jobId}:${clusterId}`;
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) {
+      scrollRestoredRef.current = true;
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { href?: string; scrollY?: number };
+      const curHref = `${window.location.pathname}${window.location.search}`;
+      if (parsed.href === curHref && typeof parsed.scrollY === 'number' && parsed.scrollY > 0) {
+        scrollRestoredRef.current = true;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: parsed.scrollY ?? 0, behavior: 'instant' as ScrollBehavior });
+        });
+        window.sessionStorage.setItem(key, JSON.stringify({ href: parsed.href, scrollY: 0 }));
+      }
+    } catch {
+      scrollRestoredRef.current = true;
+    }
+  }, [clusterId, convLoading, jobId, loading]);
+
+  const saveClusterReturnContext = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const key = `jw:cluster-return:${jobId}:${clusterId}`;
+    window.sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        href: `${window.location.pathname}${window.location.search}`,
+        scrollY: window.scrollY,
+      }),
+    );
+  }, [clusterId, jobId]);
 
   const saveInlineEdit = async () => {
     if (!detail || !editingField) return;
@@ -447,6 +486,7 @@ function ClusterDetailContent() {
                 <Link
                   key={item.conversation_id}
                   href={convHref(item.conversation_id)}
+                  onClick={saveClusterReturnContext}
                   className="block rounded-md border border-line bg-surface p-4 transition-colors hover:border-line-strong hover:bg-surface-hover"
                 >
                   <div className="font-display text-base text-ink">「{item.task_summary}」</div>
@@ -581,13 +621,19 @@ function ClusterDetailContent() {
                   {convs.map((c) => (
                     <tr
                       key={c.conversation_id}
-                      onClick={() => router.push(convHref(c.conversation_id))}
+                      onClick={() => {
+                        saveClusterReturnContext();
+                        router.push(convHref(c.conversation_id));
+                      }}
                       className="h-11 cursor-pointer border-b border-line text-sm last:border-b-0 hover:bg-surface-hover"
                     >
                       <td className="px-4 font-mono text-xs text-ink-muted">
                         <Link
                           href={convHref(c.conversation_id)}
-                          onClick={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            saveClusterReturnContext();
+                          }}
                           className="hover:text-accent hover:underline"
                         >
                           {c.source_id}
@@ -619,16 +665,18 @@ function ClusterDetailContent() {
                 <button
                   type="button"
                   disabled={urlPage <= 1}
+                  aria-disabled={urlPage <= 1}
                   onClick={() => updateFilterUrl({ page: String(urlPage - 1) })}
-                  className="h-7 rounded-sm border border-line-strong bg-surface px-2.5 text-ink disabled:opacity-40"
+                  className="h-7 rounded-sm border border-line-strong bg-surface px-2.5 text-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   上一页
                 </button>
                 <button
                   type="button"
                   disabled={urlPage >= totalPages}
+                  aria-disabled={urlPage >= totalPages}
                   onClick={() => updateFilterUrl({ page: String(urlPage + 1) })}
-                  className="h-7 rounded-sm border border-line-strong bg-surface px-2.5 text-ink disabled:opacity-40"
+                  className="h-7 rounded-sm border border-line-strong bg-surface px-2.5 text-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   下一页
                 </button>
@@ -665,8 +713,9 @@ function ClusterDetailContent() {
                 <button
                   type="button"
                   disabled={overrideBusy}
+                  aria-disabled={overrideBusy}
                   onClick={() => void handleGenerateEvalCases()}
-                  className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse hover:bg-accent-hover disabled:opacity-50"
+                  className="inline-flex h-9 w-full items-center justify-center rounded-sm bg-accent px-4 text-sm font-medium text-ink-inverse hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   生成评测用例
                 </button>
@@ -693,8 +742,9 @@ function ClusterDetailContent() {
                 <button
                   type="button"
                   disabled={overrideBusy}
+                  aria-disabled={overrideBusy}
                   onClick={() => void handleMergeInto()}
-                  className="inline-flex h-8 w-full items-center justify-center rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
+                  className="inline-flex h-8 w-full items-center justify-center rounded-sm border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-surface-hover disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
                 >
                   合并到选中簇
                 </button>
@@ -703,8 +753,9 @@ function ClusterDetailContent() {
               <button
                 type="button"
                 disabled={overrideBusy}
+                aria-disabled={overrideBusy}
                 onClick={() => void handleExcludeCluster()}
-                className="inline-flex h-8 w-full items-center justify-center rounded-sm border border-line bg-surface px-3 text-xs text-ink-muted hover:border-danger hover:text-danger disabled:opacity-50"
+                className="inline-flex h-8 w-full items-center justify-center rounded-sm border border-line bg-surface px-3 text-xs text-ink-muted hover:border-danger hover:text-danger disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-sunken disabled:text-ink-disabled"
               >
                 从地图中排除此簇
               </button>
