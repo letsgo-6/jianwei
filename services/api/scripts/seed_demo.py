@@ -337,7 +337,12 @@ async def seed_demo_data(
 def main() -> int:
     parser = argparse.ArgumentParser(description="一键生成见微预置示例报告（demo）")
     parser.add_argument("--reset", action="store_true", help="重建已存在的 demo 示例数据")
-    parser.add_argument("--fixture", type=Path, default=DEFAULT_DEMO_PATH, help="示例对话 JSONL 路径")
+    parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=DEFAULT_DEMO_PATH,
+        help="示例对话 JSONL 路径",
+    )
     args = parser.parse_args()
 
     Base.metadata.create_all(bind=engine)
