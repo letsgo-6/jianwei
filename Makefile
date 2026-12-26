@@ -1,14 +1,14 @@
 .PHONY: up down seed demo dev test lint migrate tokens
 
 up:
-	docker compose up -d --build
+	docker compose up --build --wait
 
 down:
 	docker compose down
 
 seed:
 	@echo "正在生成 100 条精选示例报告..."
-	cd services/api && python -m scripts.seed_demo --reset
+	docker compose exec -T api python -m scripts.seed_demo --fixture /app/demo-fixtures/demo_100.jsonl
 
 demo:
 	@echo "见微 · 预置示例报告已就绪："
